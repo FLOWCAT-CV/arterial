@@ -64,6 +64,21 @@ class AccessPredictor():
         self.attention_maps_vtk_dict = {}
         self.attention_maps_point_dict = {}
 
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.cta_nifti = None
+        self.raw_supersegment_dict = {}
+        self.preprocessed_supersegment_dict = {}
+        self.attention_maps_dict = {}
+        self.attention_maps_vtk_dict = {}
+        self.attention_maps_point_dict = {}
+
     def preprocess_supersegments(self, save=True):
         """
         Generates the pickle file to be used for access prediction from supersegments

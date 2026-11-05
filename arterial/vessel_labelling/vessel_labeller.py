@@ -52,6 +52,18 @@ class VesselLabeller():
         self.segments_graph_plot_path = os.path.join(self.case_dir, self.mode, "segments_graph.png")
         self.segments_graph_pred_plot_path = os.path.join(self.case_dir, self.mode, "segments_graph_pred.png")
 
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.centerline_segments_array = None
+        self.segments_graph = None
+        self.segments_graph_pred = None
+
     def build_segments_graph(self, save=True):
         """
         Runs preprocessing for vessel labelling. Generates a networkx graph where

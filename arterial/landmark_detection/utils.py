@@ -45,7 +45,7 @@ class SingleCTADataset:
         Returns 1-channel or 2-channel volume depending on whether segmentation was provided.
         """
         # Process CTA
-        tio_img = tio.ScalarImage(tensor=torch.from_numpy(self.cta_array).unsqueeze(0), affine=self.cta_affine)
+        tio_img = tio.ScalarImage(tensor=torch.from_numpy(np.asarray(self.cta_array, dtype=np.float32)).unsqueeze(0), affine=self.cta_affine)
         tio_img = tio.Resample(self.target_spacing, scalars_only=True)(tio_img)
         tio_img = tio.CropOrPad(self.target_shape)(tio_img)
         
@@ -59,7 +59,7 @@ class SingleCTADataset:
         # If segmentation provided, process and stack as second channel
         if self.segmentation_array is not None:
             tio_seg = tio.ScalarImage(
-                tensor=torch.from_numpy(self.segmentation_array.astype(np.float32)).unsqueeze(0), 
+                tensor=torch.from_numpy(self.segmentation_array.astype(np.float32, copy=False)).unsqueeze(0),
                 affine=self.cta_affine
             )
             tio_seg = tio.Resample(self.target_spacing, scalars_only=True, image_interpolation="nearest")(tio_seg)

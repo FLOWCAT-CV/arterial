@@ -2,6 +2,7 @@
 #    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import os
+import numpy as np
 import torch
 import nibabel as nib
 from arterial.segmentation.inference import perform_single_inference_nnunet
@@ -100,6 +101,24 @@ class VesselSegmenter():
         self.resampling = resampling
         self.num_threads, self.usable_cores, self.num_threads_source = get_num_threads(num_threads)
 
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.cta_nifti = None
+        self.cta_array = None
+        self.segmentation_nifti = None
+        self.segmentation_array = None
+        self.cta_head_array = None
+        self.cta_neck_array = None
+        self.segmentation_head_array = None
+        self.segmentation_neck_array = None
+        self.probabilities_nifti = None
+
     def segment_vessels_from_cta(self, return_probabilities=False, save=True):
         """
         This method calls perform_inference to perform inference using a trained nnunetv2
@@ -139,48 +158,50 @@ class VesselSegmenter():
         previous_num_threads = torch.get_num_threads()
         torch.set_num_threads(self.num_threads)
 
-        if self.mode == "extracranial_vessels":
-            if self.fast_segmentation:
-                print("Performing fast segmentation...")
-                self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_array, self.cta_affine, self.mode, "3d_lowres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
-            else:
-                if not self.no_slicing:
-                    print("Slicing CTA into head and neck...")
-                    self.slice_cta()
-                    print("Performing segmentation (head)...")
-                    _, self.segmentation_head_array, probabilities_head_nifti =  perform_single_inference_nnunet(self.cta_head_array, self.cta_head_affine, "intracranial_vessels", "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
-                    print("Performing segmentation (neck)...")
-                    _, self.segmentation_neck_array, probabilities_neck_nifti =  perform_single_inference_nnunet(self.cta_neck_array, self.cta_affine, self.mode, "3d_lowres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
-                    print("Joining segmentations...")
-                    self.segmentation_nifti, self.segmentation_array = join_head_and_neck_segmentations(self.cta_array, self.cta_affine, self.segmentation_head_array, self.segmentation_neck_array, self.cta_head_affine)
-                    if return_probabilities:
-                        self.probabilities_nifti, _ = join_head_and_neck_segmentations(self.cta_array, self.cta_affine, probabilities_head_nifti.get_fdata(), probabilities_neck_nifti.get_fdata(), self.cta_head_affine, is_probabilities=True)
+        try:
+            if self.mode == "extracranial_vessels":
+                if self.fast_segmentation:
+                    print("Performing fast segmentation...")
+                    self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_array, self.cta_affine, self.mode, "3d_lowres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
                 else:
-                    print("No slicing is True. Using the whole CTA volume for extracranial vessels segmentation (nnunet trained at full resolution).")
-                    self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_array, self.cta_affine, "intracranial_vessels", "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
-            
-        elif self.mode == "intracranial_vessels":   
-            if not self.no_slicing:
-                print("Slicing CTA for intracranial vessel segmentation...")
-                self.slice_cta()
-                self.save_head_cta_nifti()
-            else:
-                print("No slicing is True. Using the whole CTA volume for intracranial vessels segmentation (nnunet trained at full resolution).")
-                self.cta_head_array = self.cta_array
-                self.cta_head_affine = self.cta_affine
-            print("Performing segmentation...")
-            self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_head_array, self.cta_head_affine, self.mode, "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
-        
-        # The models stay loaded for the next case; release the rest of the GPU memory for the next stages
-        if torch.cuda.is_available(): torch.cuda.empty_cache()
-        torch.set_num_threads(previous_num_threads)
+                    if not self.no_slicing:
+                        print("Slicing CTA into head and neck...")
+                        self.slice_cta()
+                        print("Performing segmentation (head)...")
+                        _, self.segmentation_head_array, probabilities_head_nifti =  perform_single_inference_nnunet(self.cta_head_array, self.cta_head_affine, "intracranial_vessels", "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
+                        print("Performing segmentation (neck)...")
+                        _, self.segmentation_neck_array, probabilities_neck_nifti =  perform_single_inference_nnunet(self.cta_neck_array, self.cta_affine, self.mode, "3d_lowres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
+                        print("Joining segmentations...")
+                        self.segmentation_nifti, self.segmentation_array = join_head_and_neck_segmentations(self.cta_array, self.cta_affine, self.segmentation_head_array, self.segmentation_neck_array, self.cta_head_affine)
+                        if return_probabilities:
+                            self.probabilities_nifti, _ = join_head_and_neck_segmentations(self.cta_array, self.cta_affine, probabilities_head_nifti.get_fdata(dtype=np.float32, caching="unchanged"), probabilities_neck_nifti.get_fdata(dtype=np.float32, caching="unchanged"), self.cta_head_affine, is_probabilities=True)
+                    else:
+                        print("No slicing is True. Using the whole CTA volume for extracranial vessels segmentation (nnunet trained at full resolution).")
+                        self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_array, self.cta_affine, "intracranial_vessels", "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
 
-        if save:
-            print(f"Saving segmentation to {self.segmentation_nifti_path}")
-            save_nifti(self.segmentation_nifti,  self.segmentation_nifti_path)
-            if return_probabilities:
-                print(f"Saving probabilities to {self.probabilities_nifti_path}")
-                save_nifti(self.probabilities_nifti, self.probabilities_nifti_path)
+            elif self.mode == "intracranial_vessels":
+                if not self.no_slicing:
+                    print("Slicing CTA for intracranial vessel segmentation...")
+                    self.slice_cta()
+                    self.save_head_cta_nifti()
+                else:
+                    print("No slicing is True. Using the whole CTA volume for intracranial vessels segmentation (nnunet trained at full resolution).")
+                    self.cta_head_array = self.cta_array
+                    self.cta_head_affine = self.cta_affine
+                print("Performing segmentation...")
+                self.segmentation_nifti, self.segmentation_array, self.probabilities_nifti = perform_single_inference_nnunet(self.cta_head_array, self.cta_head_affine, self.mode, "3d_fullres", self.use_vanilla_nnunet, return_probabilities=return_probabilities, set_threshold_099=self.set_threshold_099, resampling=self.resampling, num_threads=self.num_threads)
+        
+            # The models stay loaded for the next case; release the rest of the GPU memory for the next stages
+            if torch.cuda.is_available(): torch.cuda.empty_cache()
+
+            if save:
+                print(f"Saving segmentation to {self.segmentation_nifti_path}")
+                save_nifti(self.segmentation_nifti,  self.segmentation_nifti_path)
+                if return_probabilities:
+                    print(f"Saving probabilities to {self.probabilities_nifti_path}")
+                    save_nifti(self.probabilities_nifti, self.probabilities_nifti_path)
+        finally:
+            torch.set_num_threads(previous_num_threads)
 
     def slice_cta(self, return_bounding_box=False):
         """
@@ -212,7 +233,7 @@ class VesselSegmenter():
             raise FileNotFoundError(f"CTA nifti file not found in {self.cta_nifti_path}")
         
         self.cta_nifti = load_nifti(self.cta_nifti_path)
-        self.cta_array = self.cta_nifti.get_fdata()
+        self.cta_array = self.cta_nifti.get_fdata(dtype=np.float32, caching="unchanged")
         self.cta_affine = self.cta_nifti.affine
 
     def _set_case_dir(self, case_dir):

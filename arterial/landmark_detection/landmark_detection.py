@@ -94,6 +94,10 @@ def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels
     print("Postprocessing predictions...")
     landmarks_ras_mm, predicted_mask_array = postprocess_preds(pred, preprocessed_affine, return_mask)
     
+    del pred, preprocessed_volume, model
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
     # Define landmark labels based on mode
     if mode == "intracranial_vessels":
         landmarks_ras_mm = np.delete(landmarks_ras_mm, [2, 3], axis=0)

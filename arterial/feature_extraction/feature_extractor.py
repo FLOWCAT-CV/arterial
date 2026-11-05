@@ -108,6 +108,26 @@ class FeatureExtractor():
         self._cranium_distance_transform = None
         self._cranium_distance_transform_path = os.path.join(self.case_dir, self.mode, "cranium_distance_transform_mm.npy")
 
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.cta_nifti = None
+        self.cta_array = None
+        self.centerline_segments_array = None
+        self.branch_model = None
+        self.segments_graph = None
+        self.local_graph = None
+        self.segment_features = None
+        self.segments_vessel_type_dict = None
+        self.supersegments = None
+        self.individual_centerline_graph = None
+        self._cranium_distance_transform = None
+
     def build_local_graph(self, resample=True, save=True):
         """
         Builds dense centerline graph from case_dir/centerline_segments_array.npy and 
@@ -813,7 +833,7 @@ class FeatureExtractor():
             raise FileNotFoundError(f"CTA nifti file not found in {self.cta_nifti_path}")
         
         self.cta_nifti = load_nifti(self.cta_nifti_path)
-        self.cta_array = self.cta_nifti.get_fdata()
+        self.cta_array = self.cta_nifti.get_fdata(dtype=np.float32, caching="unchanged")
         self.cta_affine = self.cta_nifti.affine
 
     def _load_centerline_segments_array(self):

@@ -80,7 +80,7 @@ def split_segmentation(segmentation_array, segmentation_affine, minimum_island_v
         if value == 0: # Skip background
             continue
         if counts[idx] >= minimum_island_voxel_size_:
-            segmentation_array_list.append(np.where(label_mask == value, 1., 0.))
+            segmentation_array_list.append((label_mask == value).astype(np.uint8))
 
     return segmentation_array_list
 
@@ -100,13 +100,13 @@ def numpy_array_to_vtk_image_data(numpy_array):
         
 
     """
-    # Copy the values into VTK as doubles. The previous vtkImageImport path declared the
+    # Copy the values into VTK as floats. The previous vtkImageImport path declared the
     # buffer as double whatever its dtype (garbage for uint8/int arrays) and kept a raw
     # pointer to a possibly non-contiguous, possibly garbage-collected numpy buffer.
-    array = np.ascontiguousarray(numpy_array, dtype=np.float64)
+    array = np.ascontiguousarray(numpy_array, dtype=np.float32)
     image = vtk.vtkImageData()
     image.SetDimensions(array.shape[2], array.shape[1], array.shape[0])  # VTK x runs along the last numpy axis
-    scalars = numpy_to_vtk(array.ravel(order="C"), deep=1, array_type=vtk.VTK_DOUBLE)
+    scalars = numpy_to_vtk(array.ravel(order="C"), deep=1, array_type=vtk.VTK_FLOAT)
     scalars.SetName("scalars")
     image.GetPointData().SetScalars(scalars)
     return image

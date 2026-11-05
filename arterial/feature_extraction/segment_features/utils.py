@@ -1773,7 +1773,7 @@ def plot_single_segments(local_graph, segments_vessel_type_dict, show=False, out
     
     """
     # Make dummy plot of local_graph to get xlim and ylim
-    _ = plt.figure(figsize = [5, 10])
+    fig = plt.figure(figsize = [5, 10])
     ax = plt.gca()
     # In order to place the nodes in the visualization of the graph in a sagittal view, we use L and S coordinates (the view will be from the coronal plane, P axis)
     node_pos_dict_P = {}
@@ -1785,6 +1785,7 @@ def plot_single_segments(local_graph, segments_vessel_type_dict, show=False, out
     # get xlim and ylim
     xlim = ax.get_xlim()
     ylim = ax.get_ylim()
+    plt.close(fig)
 
     # Determine number of columns according to the number of entries in segments_vessel_type_dict
     # We will limit the number of rows to 2, and adjust the number of columns 

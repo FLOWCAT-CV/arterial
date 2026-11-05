@@ -594,7 +594,10 @@ def make_combined_plot(side, segment_graph, dense_graph, output_path=None):
     ax[1].set_ylim([-10, 300])
 
     if output_path is not None:
-        plt.savefig(output_path)
+        try:
+            plt.savefig(output_path)
+        finally:
+            plt.close(fig)
     else:
         plt.show()
 
