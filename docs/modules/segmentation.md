@@ -330,3 +330,11 @@ export ARTERIAL_MODELS_DIR="/data/arterial-models"
 - [Centerline Extraction Module](centerline_extraction.md) - Vascular centerline extraction
 - [Feature Extraction Module](feature_extraction.md) - Geometric feature analysis
 
+
+### Releasing loaded data
+
+`release_memory()` drops this stage's references to large volumes and intermediate
+results. It is safe to call repeatedly and does not remove saved files or invalidate
+arrays held by the caller. Configuration, paths and small summaries remain available;
+subsequent stage calls load their required inputs again. Standalone calls retain data
+unless this method is called. The full-pipeline processor releases data by default.

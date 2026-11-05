@@ -566,3 +566,23 @@ The `perform_analysis()` method returns a dictionary with execution times:
 - [Feature Extraction Module](feature_extraction.md) - Feature computation
 
 
+
+## Memory and attempt status
+
+`ArterialProcessor.perform_analysis(release_data=True)` releases stage buffers after
+their last use and on failure. Pass `release_data=False` to inspect loaded results
+when the analysis returns. Models, algorithm settings and file contracts are unchanged.
+
+The CLI and `process_cases` accept `workers="auto"` (default, at most two), or a
+positive integer upper bound. `num_threads` is a total CPU budget, divided among
+workers. `memory_budget_gb` is an optional RAM planning budget; without it, 80% of
+available host/cgroup headroom is used. The largest pending header-based estimate
+bounds the fixed pool. The runner raises `InsufficientMemoryError` if even one
+estimated case cannot fit. Missing resource telemetry falls back to one worker.
+
+The CLI and `process_single_case` atomically write `{mode}/arterial_status.json`:
+state, current/last stage, attempt/update/end timestamps, PID and error when present.
+Whole-job kills can leave the last state as `running`; this is not a live-process
+indicator. Detected worker-pool deaths are marked `interrupted` and unfinished cases
+are retried once sequentially, checking completed output records first. SIGKILL is
+not automatically labelled OOM. `{mode}/arterial_run.json` remains success-only.

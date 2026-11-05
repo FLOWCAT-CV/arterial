@@ -30,7 +30,7 @@ durations on a server with one RTX 3090 and a healthy GPU:
 
 ## Fast, fixture-free modules
 
-`test_io`, `test_packaging`, `test_docs`, `test_processor`, `test_download_script`,
+`test_resources`, `test_io`, `test_packaging`, `test_docs`, `test_processor`, `test_download_script`,
 `test_feature_geometry`, `test_global_features`, `test_centerline_utils`,
 `test_vtk_geometry`, `test_segmentation_utils`, `test_landmark_utils`,
 `test_labelling_utils`, `test_access_utils` and `test_package` run on synthetic inputs
