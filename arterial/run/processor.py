@@ -4,13 +4,18 @@
 import os
 import argparse
 import multiprocessing
+import math
+from datetime import datetime, timezone
+
+import nibabel as nib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 
 import torch
 
+from arterial.resources import get_memory_headroom_gb
 from arterial.segmentation.segmenter import VesselSegmenter
-from arterial.segmentation.utils import get_num_threads, MAX_NUM_THREADS
+from arterial.segmentation.utils import get_num_threads, get_usable_cores, MAX_NUM_THREADS
 from arterial.io.load_and_save_operations import save_json, load_json
 from arterial.centerline_extraction.centerline_extractor import CenterlineExtractor
 from arterial.vessel_labelling.vessel_labeller import VesselLabeller
@@ -24,6 +29,7 @@ SUPPORTED_MODES = ("extracranial_vessels", "intracranial_vessels")
 
 # Written to case_dir/{mode}/ when the analysis of a case finishes; multi-case runs skip cases that have it
 RUN_RECORD_FILENAME = "arterial_run.json"
+STATUS_FILENAME = "arterial_status.json"
 SKIP_FLAGS = ("skip_segmentation", "skip_centerline_extraction", "skip_branching", "skip_vessel_labelling",
               "skip_feature_extraction", "skip_access_prediction", "skip_landmark_detection")
 
@@ -33,10 +39,44 @@ class IncompleteAnalysisError(RuntimeError):
     Raised when the analysis of a case finished but a stage that ran did not write its main output.
 
     """
-# Peak memory of one case at default settings (head-and-neck CTA, 512 x 512 x ~850), used to limit the number of
-# parallel workers: 8 GB reserved by torch plus the CUDA context, and 16 GB of RAM
-GPU_MEMORY_PER_WORKER_GB = 8.5
+# Parallel GPU admission allowance: measured full-pipeline peak plus headroom.
+# One worker is still allowed on smaller GPUs; this is not a minimum hardware requirement.
+GPU_MEMORY_PER_WORKER_GB = 23
 RAM_PER_WORKER_GB = 16
+# Header-based host-memory estimate: fixed runtime allowance plus volume-dependent buffers.
+# Calibrated against full-pipeline benchmarks; see docs/reports/memory_stability.md.
+RAM_BASE_GB = 8
+RAM_BYTES_PER_VOXEL = 24
+
+
+class InsufficientMemoryError(RuntimeError):
+    """
+    Raised when the planning budget cannot accommodate even one estimated case.
+
+    """
+
+
+def _write_status(case_dir, mode, state, stage=None, error=None):
+    path = os.path.join(case_dir, mode, STATUS_FILENAME)
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        record = load_json(path)
+    except (OSError, ValueError):
+        record = {}
+    if state == "running" and stage == "startup":
+        record = {"started_at": now, "pid": os.getpid()}
+    record.update(state=state, updated_at=now)
+    if stage is not None:
+        record["stage"] = stage
+    if error is not None:
+        record["error"] = str(error)
+    if state == "complete":
+        record.pop("error", None)
+    if state != "running":
+        record["finished_at"] = now
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    save_json(record, path)
+
 
 
 class ArterialProcessor():
@@ -134,56 +174,54 @@ class ArterialProcessor():
                                                 ['femoral'],
                                                 ['left', 'right'])
 
-    def perform_analysis(self):
+    def perform_analysis(self, release_data=True):
         """
-        Calls wrapper method from each of the Arterial modules.
+        Runs the stages and releases their loaded data after its last use.
 
-        The skip_* flags given at construction decide which stages run; feature extraction and
-        access prediction only run in extracranial_vessels mode.
+        Parameters
+        ----------
+        release_data : bool, default = True
+            Releases large stage buffers, including on failure. Set False to inspect the
+            processor's in-memory results afterwards. Standalone stage calls retain data.
+
+        Returns
+        -------
+        times : dict
+            Wall-clock seconds for each stage and the full analysis.
 
         """
         print("Performing analysis over {}. \n".format(self.cta_nifti_path))
         start = time()
-        self.perform_segmentation()
-        step0 = time()
-        segmentation_time = step0 - start
-        print("Segmentation took {:.2f} s".format(step0 - start))
-        self.perform_centerline_extraction()
-        step1 = time()
-        centerline_extraction_time = step1 - step0
-        print("Centerline extraction took {:.2f} s".format(step1 - step0))
-        self.perform_landmark_detection()
-        step2 = time()
-        landmark_detection_time = step2 - step1
-        print("Landmark detection took {:.2f} s".format(step2 - step1))
-        self.perform_vessel_labelling()
-        step3 = time()
-        vessel_labelling_time = step3 - step2
-        print("Vessel labelling took {:.2f} s".format(step3 - step2))
-        feature_extraction_time = 0
-        access_prediction_time = 0
+        previous_num_threads = torch.get_num_threads()
+        torch.set_num_threads(self.vessel_segmenter.num_threads)
+        stages = [("segmentation", self.perform_segmentation, [self.vessel_segmenter]),
+                  ("centerline_extraction", self.perform_centerline_extraction, []),
+                  ("landmark_detection", self.perform_landmark_detection, [self.landmark_detector, self.centerline_extractor]),
+                  ("vessel_labelling", self.perform_vessel_labelling, [self.vessel_labeller])]
         if self.mode == "extracranial_vessels":
-            self.perform_feature_extraction()   
-            step4 = time()
-            feature_extraction_time = step4 - step3
-            print("Feature extraction took {:.2f} s".format(step4 - step3))
-            self.perform_access_prediction()
-            step5 = time()
-            access_prediction_time = step5 - step4
-            print("Access prediction took {:.2f} s".format(step5 - step4))
-        final_time = time()
-        print("Total time for analysis: {:.2f} s".format(final_time - start))
-
-        times = {
-            "segmentation_time": segmentation_time,
-            "centerline_extraction_time": centerline_extraction_time,
-            "landmark_detection_time": landmark_detection_time,
-            "vessel_labelling_time": vessel_labelling_time,
-            "feature_extraction_time": feature_extraction_time,
-            "access_prediction_time": access_prediction_time,
-            "total_time": final_time - start
-        }
-
+            stages += [("feature_extraction", self.perform_feature_extraction, [self.feature_extractor]),
+                       ("access_prediction", self.perform_access_prediction, [self.access_predictor])]
+        times = {"feature_extraction_time": 0, "access_prediction_time": 0}
+        try:
+            for stage, run, finished_modules in stages:
+                self.current_stage = stage
+                if getattr(self, "_record_status", False):
+                    _write_status(self.case_dir, self.mode, "running", stage)
+                step = time()
+                run()
+                if release_data:
+                    for module in finished_modules:
+                        module.release_memory()
+                times[stage + "_time"] = time() - step
+                print("{} took {:.2f} s".format(stage.replace("_", " ").capitalize(), times[stage + "_time"]))
+        finally:
+            torch.set_num_threads(previous_num_threads)
+            if release_data:
+                for module in [self.vessel_segmenter, self.centerline_extractor, self.landmark_detector,
+                               self.vessel_labeller, self.feature_extractor, self.access_predictor]:
+                    module.release_memory()
+        times["total_time"] = time() - start
+        print("Total time for analysis: {:.2f} s".format(times["total_time"]))
         return times
 
     def perform_segmentation(self):
@@ -370,43 +408,46 @@ class ArterialProcessor():
         from arterial.io.load_and_save_operations import load_vtkpolydata
         if not self.skip_landmark_detection:
             feature_extractor_for_landmark_detection = FeatureExtractor(self.case_dir, self.mode, self.sampling_distance_mm, self.cta_nifti_path)
-            print("Performing landmark detection...")
-            self.landmark_detector.detect_landmarks_on_cta()
-            print("done \n")
-            if run_centerline_extraction:
-                # Extract centerlines between detected landmarks/endpoints
-                if self.mode == "extracranial_vessels":
-                    landmark_pairs = {
-                        'l-ica': ('l-eica', 'l-tica'),
-                        'r-ica': ('r-eica', 'r-tica'),
-                        'l-mca': ('l-tica', 'l-mca'),
-                        'r-mca': ('r-tica', 'r-mca'),
-                        'l-ica_mca': ('l-eica', 'l-mca'),
-                        'r-ica_mca': ('r-eica', 'r-mca')
-                    }
-                elif self.mode == "intracranial_vessels":
-                    landmark_pairs = {
-                        'l-mca': ('l-tica', 'l-mca'),
-                        'r-mca': ('r-tica', 'r-mca'),
-                    }
-                else:
-                    raise ValueError(f"No landmark pairs defined for mode {self.mode!r}")
-                for landmark_pair_key in landmark_pairs.keys():
-                    try:
-                        self.centerline_extractor.extract_centerline_between_endpoints(self.landmark_detector.landmarks_ras_mm_dict[landmark_pairs[landmark_pair_key][0]], self.landmark_detector.landmarks_ras_mm_dict[landmark_pairs[landmark_pair_key][1]], landmark_pair_key, save=True)
-                    except Exception as e:
-                        print(f"Error extracting centerline between {landmark_pairs[landmark_pair_key][0]} and {landmark_pairs[landmark_pair_key][1]}: {e}")
-                        continue
-
-                for centerline_id in list(landmark_pairs.keys()):
-                    if os.path.isfile(os.path.join(self.case_dir, f"{self.mode}/individual_centerlines", f"individual_centerline_{centerline_id}.vtk")):
-                        print(f"Building and featurizing {centerline_id}")
-                        centerline_model = load_vtkpolydata(os.path.join(self.case_dir, f"{self.mode}/individual_centerlines", f"individual_centerline_{centerline_id}.vtk"))
+            try:
+                print("Performing landmark detection...")
+                self.landmark_detector.detect_landmarks_on_cta()
+                print("done \n")
+                if run_centerline_extraction:
+                    # Extract centerlines between detected landmarks/endpoints
+                    if self.mode == "extracranial_vessels":
+                        landmark_pairs = {
+                            'l-ica': ('l-eica', 'l-tica'),
+                            'r-ica': ('r-eica', 'r-tica'),
+                            'l-mca': ('l-tica', 'l-mca'),
+                            'r-mca': ('r-tica', 'r-mca'),
+                            'l-ica_mca': ('l-eica', 'l-mca'),
+                            'r-ica_mca': ('r-eica', 'r-mca')
+                        }
+                    elif self.mode == "intracranial_vessels":
+                        landmark_pairs = {
+                            'l-mca': ('l-tica', 'l-mca'),
+                            'r-mca': ('r-tica', 'r-mca'),
+                        }
+                    else:
+                        raise ValueError(f"No landmark pairs defined for mode {self.mode!r}")
+                    for landmark_pair_key in landmark_pairs.keys():
                         try:
-                            feature_extractor_for_landmark_detection.build_and_featurize_individual_centerline_graph(centerline_model, centerline_id=centerline_id, save=True)
+                            self.centerline_extractor.extract_centerline_between_endpoints(self.landmark_detector.landmarks_ras_mm_dict[landmark_pairs[landmark_pair_key][0]], self.landmark_detector.landmarks_ras_mm_dict[landmark_pairs[landmark_pair_key][1]], landmark_pair_key, save=True)
                         except Exception as e:
-                            print(f"Error building and featurizing {centerline_id}: {e}")
+                            print(f"Error extracting centerline between {landmark_pairs[landmark_pair_key][0]} and {landmark_pairs[landmark_pair_key][1]}: {e}")
                             continue
+
+                    for centerline_id in list(landmark_pairs.keys()):
+                        if os.path.isfile(os.path.join(self.case_dir, f"{self.mode}/individual_centerlines", f"individual_centerline_{centerline_id}.vtk")):
+                            print(f"Building and featurizing {centerline_id}")
+                            centerline_model = load_vtkpolydata(os.path.join(self.case_dir, f"{self.mode}/individual_centerlines", f"individual_centerline_{centerline_id}.vtk"))
+                            try:
+                                feature_extractor_for_landmark_detection.build_and_featurize_individual_centerline_graph(centerline_model, centerline_id=centerline_id, save=True)
+                            except Exception as e:
+                                print(f"Error building and featurizing {centerline_id}: {e}")
+                                continue
+            finally:
+                feature_extractor_for_landmark_detection.release_memory()
         else:
             print("Skipping landmark detection \n")
 
@@ -523,55 +564,90 @@ def is_case_processed(args):
 
 def get_available_ram_gb():
     """
-    Reads the available RAM from /proc/meminfo.
-
-    Returns
-    -------
-    available_ram_gb : float or None
-        Available RAM in GB, or None if /proc/meminfo cannot be read (not Linux).
+    Returns host RAM availability constrained by this process's cgroup limits, in GiB.
 
     """
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) / 1024 ** 2
-    except OSError:
-        pass
-    return None
+    return get_memory_headroom_gb()
 
-def get_max_workers(workers, n_cases):
+
+def estimate_case_memory_gb(args):
     """
-    Limits the number of parallel workers to the number of cases, the free GPU memory and the available RAM.
+    Estimates peak host memory from the input header without loading image voxels.
 
     Parameters
     ----------
-    workers : int
-        Number of workers requested.
+    args : argparse.Namespace
+        Arguments for one case.
+
+    Returns
+    -------
+    memory_gb : float
+        Conservative host memory estimate in GiB; zero when all stages are skipped.
+
+    """
+    if all(getattr(args, flag, False) for flag in SKIP_FLAGS if flag != "skip_branching"):
+        return 0.0
+    path = getattr(args, "cta_nifti_path", None) or os.path.join(args.case_dir, "cta.nii.gz")
+    try:
+        shape = nib.load(path).shape[:3]
+        return max(RAM_PER_WORKER_GB, RAM_BASE_GB + RAM_BYTES_PER_VOXEL * math.prod(shape) / 1024 ** 3)
+    except (OSError, ValueError, nib.filebasedimages.ImageFileError):
+        # Let the stage report the original input error; don't admit extra workers using a guessed tiny image.
+        return 32.0
+
+
+def get_max_workers(workers, n_cases, case_args=None, memory_budget_gb=None):
+    """
+    Limits workers using CPU, GPU and effective RAM budgets.
+
+    Parameters
+    ----------
+    workers : int or str
+        Requested maximum, or "auto" (at most two workers).
     n_cases : int
-        Number of cases to process.
+        Number of pending cases.
+    case_args : list of argparse.Namespace, optional
+        Pending cases used for header-based memory estimation.
+    memory_budget_gb : float, optional
+        Explicit host memory planning budget in GiB. The default reserves 20% of available RAM.
 
     Returns
     -------
     workers : int
-        Number of workers to use (at least 1).
+        Admitted concurrent cases. Raises InsufficientMemoryError if no case can fit.
 
     """
-    workers = max(1, min(workers, n_cases))
-    if workers == 1:
-        return 1
+    if workers != "auto" and (not isinstance(workers, int) or workers < 1):
+        raise ValueError("workers must be 'auto' or a positive integer")
+    if memory_budget_gb is not None and (not math.isfinite(memory_budget_gb) or memory_budget_gb <= 0):
+        raise ValueError("memory_budget_gb must be positive and finite")
+    requested = min(2 if workers == "auto" else workers, max(1, n_cases))
+    selected = min(requested, max(1, get_usable_cores() // 2)) if workers == "auto" else requested
+    estimate = max((estimate_case_memory_gb(args) for args in case_args), default=0) if case_args is not None else RAM_PER_WORKER_GB
+    available = get_available_ram_gb()
+    if available is None:
+        selected = 1
+        budget = memory_budget_gb
+        print("Warning: available RAM could not be detected; using one worker")
+    else:
+        budget = 0.8 * available if memory_budget_gb is None else min(available, memory_budget_gb)
+    if budget is not None and estimate > budget:
+        raise InsufficientMemoryError(f"Estimated case memory {estimate:.1f} GiB exceeds the {budget:.1f} GiB planning budget. "
+                                      "Free RAM, raise the service/container limit, or set --memory_budget_gb if more of the available RAM can be used.")
+    if budget is not None and estimate:
+        selected = min(selected, max(1, int(budget // estimate)))
+    gpu_description = "CPU only"
     if torch.cuda.is_available():
         free_gpu_gb = torch.cuda.mem_get_info()[0] / 1024 ** 3
-        if workers * GPU_MEMORY_PER_WORKER_GB > free_gpu_gb:
-            fitting = max(1, int(free_gpu_gb // GPU_MEMORY_PER_WORKER_GB))
-            print(f"Warning: {free_gpu_gb:.1f} GB of free GPU memory fit {fitting} worker(s) of ~{GPU_MEMORY_PER_WORKER_GB} GB, using {fitting} instead of {workers}")
-            workers = fitting
-    available_ram_gb = get_available_ram_gb()
-    if available_ram_gb is not None and workers * RAM_PER_WORKER_GB > available_ram_gb:
-        fitting = max(1, int(available_ram_gb // RAM_PER_WORKER_GB))
-        print(f"Warning: {available_ram_gb:.1f} GB of available RAM fit {fitting} worker(s) of ~{RAM_PER_WORKER_GB} GB, using {fitting} instead of {workers}")
-        workers = fitting
-    return workers
+        gpu_description = f"{free_gpu_gb:.1f} GiB free GPU memory"
+        selected = min(selected, max(1, int(free_gpu_gb // GPU_MEMORY_PER_WORKER_GB)))
+    budget_description = f"{budget:.1f} GiB" if budget is not None else "unknown"
+    print(f"Resource plan: {selected} worker(s), requested {workers}; estimated {estimate:.1f} GiB/case; "
+          f"RAM budget {budget_description}; {gpu_description}")
+    if selected < requested:
+        print("Reducing workers to fit the CPU/GPU/RAM limits; CPU threads do not bound volume memory")
+    return selected
+
 
 def process_single_case(args, workers=1):
     """
@@ -592,18 +668,33 @@ def process_single_case(args, workers=1):
         Stage times, as returned by ArterialProcessor.perform_analysis.
 
     """
-    if getattr(args, "num_threads", None) is not None:
-        torch.set_num_threads(args.num_threads)
-    processor = ArterialProcessor(args)
-    run_record_path = os.path.join(processor.case_dir, processor.mode, RUN_RECORD_FILENAME)
+    processor = None
+    previous_num_threads = torch.get_num_threads()
+    mode = getattr(args, "mode", "extracranial_vessels")
+    run_record_path = os.path.join(args.case_dir, mode, RUN_RECORD_FILENAME)
     if os.path.isfile(run_record_path):
         os.remove(run_record_path)
-    times = processor.perform_analysis()
-    missing_outputs = get_missing_outputs(processor)
-    if missing_outputs:
-        raise IncompleteAnalysisError(f"incomplete analysis of {processor.case_dir}, missing {', '.join(missing_outputs)}")
-    save_run_record(args, processor, times, workers)
-    return times
+    _write_status(args.case_dir, mode, "running", "startup")
+    try:
+        if not getattr(args, "_resources_checked", False):
+            get_max_workers(1, 1, [args], getattr(args, "memory_budget_gb", None))
+        if getattr(args, "num_threads", None) is not None:
+            torch.set_num_threads(args.num_threads)
+        processor = ArterialProcessor(args)
+        processor._record_status = True
+        times = processor.perform_analysis()
+        missing_outputs = get_missing_outputs(processor)
+        if missing_outputs:
+            raise IncompleteAnalysisError(f"incomplete analysis of {processor.case_dir}, missing {', '.join(missing_outputs)}")
+        save_run_record(args, processor, times, workers)
+        _write_status(args.case_dir, mode, "complete", "complete")
+        return times
+    except Exception as error:
+        _write_status(args.case_dir, mode, "failed", getattr(processor, "current_stage", "startup"), error)
+        raise
+    finally:
+        torch.set_num_threads(previous_num_threads)
+
 
 def process_cases(args):
     """
@@ -630,16 +721,14 @@ def process_cases(args):
     if not case_args:
         return {}
 
-    workers = get_max_workers(getattr(args, "workers", 1), len(case_args))
+    workers = get_max_workers(getattr(args, "workers", "auto"), len(case_args), case_args, getattr(args, "memory_budget_gb", None))
     total_threads, usable_cores, source = get_num_threads(getattr(args, "num_threads", None))
-    if source == "default":
-        # The default cap applies per process: share the usable cores, up to MAX_NUM_THREADS per worker
-        threads_per_worker = max(1, min(MAX_NUM_THREADS, usable_cores // workers))
-    else:
-        threads_per_worker = max(1, total_threads // workers)
+    workers = min(workers, total_threads)
+    threads_per_worker = max(1, total_threads // workers)
     print(f"Using {workers} worker(s) with {threads_per_worker} CPU thread(s) each (usable cores {usable_cores}, source: {source})")
     for single_case_args in case_args:
         single_case_args.num_threads = threads_per_worker
+        single_case_args._resources_checked = True
     results = {}
     if workers == 1:
         for single_case_args in case_args:
@@ -661,20 +750,32 @@ def process_cases(args):
                     results[futures[future].case_dir] = future.result()
                 except BrokenProcessPool:
                     # A worker died and took the pool with it: every unfinished case ends up here, not only the culprit
-                    crashed.append(futures[future])
+                    interrupted_args = futures[future]
+                    _write_status(interrupted_args.case_dir, getattr(interrupted_args, "mode", "extracranial_vessels"),
+                                  "interrupted", error="Worker pool terminated unexpectedly; this alone does not establish OOM")
+                    crashed.append(interrupted_args)
                 except Exception as e:
                     print(f"Error processing {futures[future].case_dir}: {e}")
                     results[futures[future].case_dir] = f"error: {e}"
         if crashed:
             print(f"A worker process died, running the {len(crashed)} unfinished case(s) one at a time to isolate it")
         for single_case_args in crashed:
+            if is_case_processed(single_case_args):
+                record_path = os.path.join(single_case_args.case_dir, getattr(single_case_args, "mode", "extracranial_vessels"), RUN_RECORD_FILENAME)
+                results[single_case_args.case_dir] = load_json(record_path).get("times", {})
+                _write_status(single_case_args.case_dir, getattr(single_case_args, "mode", "extracranial_vessels"), "complete", "complete")
+                continue
+            single_case_args._resources_checked = False
             # One case per pool, so a crash can only be attributed to the case that caused it
             with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as executor:
                 try:
-                    results[single_case_args.case_dir] = executor.submit(process_single_case, single_case_args, workers).result()
+                    results[single_case_args.case_dir] = executor.submit(process_single_case, single_case_args, 1).result()
                 except Exception as e:
                     print(f"Error processing {single_case_args.case_dir}: {e}")
                     results[single_case_args.case_dir] = f"error: {e}"
+                    if isinstance(e, BrokenProcessPool):
+                        _write_status(single_case_args.case_dir, getattr(single_case_args, "mode", "extracranial_vessels"),
+                                      "interrupted", error="Worker died during sequential retry; inspect system OOM/signal records")
 
     n_failed = sum(isinstance(result, str) for result in results.values())
     print(f"Finished {len(results) - n_failed} of {len(results)} cases ({n_failed} failed)")

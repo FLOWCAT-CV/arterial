@@ -40,6 +40,9 @@ class TestNumThreads(ArterialTestCase):
 
     def setUp(self):
         super().setUp()
+        patcher = mock.patch.object(seg_utils, "get_cpu_quota", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # No cgroup quota unless a test writes one
         patcher = mock.patch.multiple(seg_utils, CGROUP_CPU_MAX_PATH=os.path.join(self.case_dir, "cpu.max"),
                                       CGROUP_V1_CPU_DIR=os.path.join(self.case_dir, "cpu"))

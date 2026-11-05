@@ -11,8 +11,31 @@ works as well.
 import os
 import sys
 import argparse
+import math
 
-from arterial.run.processor import SUPPORTED_MODES, IncompleteAnalysisError, process_cases, process_single_case
+from arterial.run.processor import SUPPORTED_MODES, IncompleteAnalysisError, InsufficientMemoryError, process_cases, process_single_case
+
+
+def _workers(value):
+    if value == "auto":
+        return value
+    try:
+        count = int(value)
+        if count > 0:
+            return count
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("workers must be 'auto' or a positive integer")
+
+
+def _memory_budget(value):
+    try:
+        budget = float(value)
+        if math.isfinite(budget) and budget > 0:
+            return budget
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("memory_budget_gb must be a positive finite number")
 
 
 def build_parser():
@@ -70,9 +93,12 @@ def build_parser():
     parser.add_argument("-nt", "--num_threads", type=int, required=False, default=None,
         help="Number of CPU threads (divided between workers). Not required, default = ARTERIAL_NUM_THREADS if set, "
         "otherwise the usable cores capped at 8.")
-    parser.add_argument("-w", "--workers", type=int, required=False, default=1,
-        help="Number of cases processed in parallel on the same GPU when several case directories are given. "
-        "Reduced if there is not enough free GPU memory or RAM. Not required, default = 1.")
+    parser.add_argument("-w", "--workers", type=_workers, required=False, default="auto",
+        help="Maximum number of cases processed in parallel on the same GPU when several case directories are given. "
+        "Use auto (default) for at most two workers, reduced to fit CPU, GPU memory and effective RAM limits.")
+    parser.add_argument("--memory_budget_gb", type=_memory_budget, default=None,
+        help="RAM planning budget in GiB (not a hard memory limit). Default: 80%% of available host/cgroup RAM. "
+        "Worker admission also accounts for scan size; explicit budgets cannot exceed available RAM.")
     return parser
 
 
@@ -120,7 +146,7 @@ def main(argv=None):
     """
     try:
         results = run(argv)
-    except IncompleteAnalysisError as e:
+    except (IncompleteAnalysisError, InsufficientMemoryError) as e:
         print(f"Error: {e}")
         return 1
     # With several cases, failed cases are reported as an error message instead of their stage times

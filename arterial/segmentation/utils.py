@@ -12,6 +12,7 @@ from time import time
 from scipy.ndimage import gaussian_laplace
 
 from arterial import model_registry
+from arterial.resources import get_cpu_quota
 from arterial.segmentation.inference import get_nnunet_predictor, run_nnunet_prediction
 
 # Default upper limit for the number of CPU threads used per process
@@ -50,6 +51,10 @@ def get_usable_cores():
             pass
     if quota not in [None, "max", "-1"] and period is not None and float(period) > 0:
         usable_cores = min(usable_cores, max(1, math.ceil(float(quota) / float(period))))
+
+    nested_quota = get_cpu_quota()
+    if nested_quota is not None:
+        usable_cores = min(usable_cores, max(1, math.ceil(nested_quota)))
 
     return max(1, usable_cores)
 
