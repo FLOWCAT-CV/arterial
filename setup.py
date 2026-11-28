@@ -30,6 +30,7 @@ setup(
         "numpy",
         "scipy",
         "scikit-image",
+        "skan",                 # skeleton graphs of the unified vessel labeller
         "matplotlib",
         "vtk",
         "connected-components-3d",
