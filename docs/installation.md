@@ -116,12 +116,12 @@ copy the directory across, and point `ARTERIAL_MODELS_DIR` at it:
 
 ```bash
 # on a connected machine
-curl -L -o arterial-models-v2.tar.gz \
-  "https://zenodo.org/records/23488527/files/arterial-models-v2.tar.gz?download=1"
+curl -L -o arterial-models-v3.tar.gz \
+  "https://zenodo.org/records/23488527/files/arterial-models-v3.tar.gz?download=1"
 
 # on the target machine
 mkdir -p /data/arterial-models
-tar xzf arterial-models-v2.tar.gz -C /data/arterial-models
+tar xzf arterial-models-v3.tar.gz -C /data/arterial-models
 export ARTERIAL_MODELS_DIR=/data/arterial-models
 ```
 
