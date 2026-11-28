@@ -36,6 +36,7 @@ def load_args_from_params_json(params):
     args = argparse.Namespace(
         case_dir=case_dir,
         cta_nifti_path=params.get("cta_nifti_path") or os.path.join(case_dir, "cta.nii.gz"),
+        landmark_refinement_source=params.get("landmark_refinement_source", "vmtk_network"),
         mode=params.get("mode", "extracranial_vessels"),
         sampling_distance_mm=float(params.get("sampling_distance_mm", 2.0)),
         workers=params.get("workers", "auto"),

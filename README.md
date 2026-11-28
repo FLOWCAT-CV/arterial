@@ -413,6 +413,7 @@ The vessel geometry export (`tutorials/scripts/export_vessel_geometry.py`) adds 
 | `-svl`, `--skip_vessel_labelling`      | Skip vessel labelling                                                    |
 | `-sfe`, `--skip_feature_extraction`    | Skip feature extraction                                                  |
 | `-sap`, `--skip_access_prediction`     | Skip access prediction                                                   |
+| `--landmark_refinement_source` | Landmark refinement: `vmtk_network` (default), or `segmentation` |
 | `-sld`, `--skip_landmark_detection`    | Skip landmark detection                                                  |
 | `-sc`, `--skip_clipping`               | No effect; accepted for backwards compatibility                          |
 | `-clnn`, `--cl_dice_nnunet`            | Use the nnU-Net trained with centerline Dice instead of the vanilla one  |

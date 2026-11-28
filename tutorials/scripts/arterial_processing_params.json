@@ -17,5 +17,6 @@
     "set_threshold_099": false,
     "workers": "auto",
     "num_threads": null,
-    "memory_budget_gb": null
+    "memory_budget_gb": null,
+    "landmark_refinement_source": "vmtk_network"
 }

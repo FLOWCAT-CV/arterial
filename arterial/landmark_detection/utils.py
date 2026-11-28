@@ -286,9 +286,10 @@ def ijk_to_ras(coordinates_ijk, affine):
 # =============================================================================
 
 def refine_landmarks_with_segmentation(landmarks_dict, segmentation_array, affine, 
-                                        method='adaptive', search_radius_mm=5.0):
+                                        method='adaptive', search_radius_mm=5.0,
+                                        refinement_source='vmtk_network', network_files=None):
     """
-    Refine landmark positions using the vessel segmentation mask.
+    Refines landmark positions using networks with segmentation fallback.
     
     Snaps landmarks to the vessel centerline or bifurcation points.
 
@@ -306,16 +307,87 @@ def refine_landmarks_with_segmentation(landmarks_dict, segmentation_array, affin
     search_radius_mm : float
         Maximum search radius in mm.
 
+    refinement_source : str
+        'vmtk_network' (default) or 'segmentation'. Networks fall back to the segmentation.
+    network_files : sequence of path-like, optional
+        Saved VMTK networks. Missing or invalid networks use segmentation refinement.
+
     Returns
     -------
     refined_landmarks : dict
         Dictionary of refined landmark coordinates.
     refinement_stats : dict
-        Statistics about the refinement (displacements).
+        Displacements, effective sources and fallback reasons per landmark.
+
     """
+    if refinement_source not in ('vmtk_network', 'segmentation'):
+        raise ValueError("Unknown refinement_source: " + str(refinement_source))
+    if method not in ('adaptive', 'bifurcation', 'centerline'):
+        raise ValueError("Unknown refinement method: " + str(method))
     refiner = _LandmarkRefiner(landmarks_dict, segmentation_array, affine)
-    refined_landmarks = refiner.refine_all(method=method, search_radius_mm=search_radius_mm)
+    if refinement_source == 'vmtk_network':
+        points, junctions, errors = _load_network_candidates(network_files)
+        refined_landmarks = refiner.refine_network(points, junctions, errors, method, search_radius_mm)
+    else:
+        refined_landmarks = refiner.refine_all(method=method, search_radius_mm=search_radius_mm)
     return refined_landmarks, refiner.get_stats()
+
+
+def _load_network_candidates(network_files):
+    # Keep topology identifiers local to each file. Radius attributes are not used.
+    import vtk
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    points, junctions, errors = [], [], []
+    for path in sorted(network_files or [], key=str):
+        try:
+            reader = vtk.vtkPolyDataReader()
+            failures = []
+            reader.AddObserver('ErrorEvent', lambda *args: failures.append(True))
+            reader.SetFileName(str(path))
+            reader.Update()
+            network = reader.GetOutput()
+            topology = network.GetCellData().GetArray('Topology')
+            if failures or reader.GetErrorCode() or network.GetPoints() is None:
+                raise ValueError('unreadable network')
+            xyz = vtk_to_numpy(network.GetPoints().GetData()).astype(float)
+            count = network.GetNumberOfCells()
+            if not len(xyz) or not np.all(np.isfinite(xyz)) or count == 0:
+                raise ValueError('invalid network geometry')
+            if topology is None or topology.GetNumberOfComponents() != 2 or topology.GetNumberOfTuples() != count:
+                raise ValueError('invalid Topology array')
+            ids = vtk_to_numpy(topology)
+            if not np.all(np.isfinite(ids)) or not np.all(ids == np.floor(ids)):
+                raise ValueError('invalid topology identifiers')
+            if network.GetNumberOfLines() != count:
+                raise ValueError('network contains non-line cells')
+            connectivity = vtk_to_numpy(network.GetLines().GetConnectivityArray())
+            offsets = vtk_to_numpy(network.GetLines().GetOffsetsArray())
+            if len(offsets) != count + 1 or offsets[0] != 0 or offsets[-1] != len(connectivity) or np.any(np.diff(offsets) < 2):
+                raise ValueError('invalid branch offsets')
+            if np.any(connectivity < 0) or np.any(connectivity >= len(xyz)):
+                raise ValueError('invalid branch connectivity')
+            groups = {}
+            used_points = set()
+            for index in range(count):
+                indices = connectivity[offsets[index]:offsets[index + 1]]
+                used_points.update(indices)
+                for junction_id, point_id in zip(ids[index], (indices[0], indices[-1])):
+                    groups.setdefault(int(junction_id), []).append((index, point_id))
+            file_junctions = []
+            for junction_id, endpoints in sorted(groups.items()):
+                if junction_id >= 0 and len({branch for branch, _ in endpoints}) >= 3:
+                    # Preserve sampled endpoints, including slightly separated junction ends.
+                    file_junctions.extend(xyz[point] for point in sorted({point for _, point in endpoints}))
+            points.extend(xyz[index] for index in sorted(used_points))
+            junctions.extend(file_junctions)
+        except (ValueError, OSError, RuntimeError) as error:
+            reason = f'{path}: {error}'
+            errors.append(reason)
+            print(f'Network refinement fallback: {reason}')
+    if not network_files:
+        errors.append('no network files')
+    return np.asarray(points).reshape(-1, 3), np.asarray(junctions).reshape(-1, 3), errors
 
 
 class _LandmarkRefiner:
@@ -326,6 +398,7 @@ class _LandmarkRefiner:
         self.segmentation = (segmentation_array > 0).astype(np.uint8)
         self.affine = affine
         
+        self._crop_offset = np.zeros(3, dtype=int)
         self._centerline = None
         self._centerline_points = None
         self._bifurcation_points = None
@@ -338,23 +411,32 @@ class _LandmarkRefiner:
         if self._centerline is None:
             cleaned = cc3d.largest_k(self.segmentation, k=10, connectivity=26)
             cleaned = (cleaned > 0).astype(np.uint8)
+            bounds = ndimage.find_objects(cleaned)
+            if bounds:
+                crop = tuple(slice(max(0, axis.start - 1), min(size, axis.stop + 1))
+                             for axis, size in zip(bounds[0], cleaned.shape))
+                self._crop_offset = np.array([axis.start for axis in crop])
+                cleaned = cleaned[crop]
             self._centerline = skeletonize(cleaned).astype(np.uint8)
         return self._centerline
     
     @property
     def centerline_points(self):
         if self._centerline_points is None:
-            self._centerline_points = np.array(np.where(self.centerline > 0)).T
+            self._centerline_points = np.array(np.where(self.centerline > 0)).T + self._crop_offset
         return self._centerline_points
     
     @property
     def bifurcation_points(self):
         if self._bifurcation_points is None:
-            kernel = np.ones((3, 3, 3), dtype=np.uint8)
-            kernel[1, 1, 1] = 0
-            neighbor_count = ndimage.convolve(self.centerline, kernel, mode='constant', cval=0)
-            bifurc_mask = (self.centerline > 0) & (neighbor_count > 2)
-            coords = np.array(np.where(bifurc_mask)).T
+            points = self.centerline_points
+            local = points - self._crop_offset
+            padded = np.pad(self.centerline, 1)
+            neighbor_count = np.zeros(len(points), dtype=np.uint8)
+            for offset in np.ndindex(3, 3, 3):
+                if offset != (1, 1, 1):
+                    neighbor_count += padded[tuple((local + offset).T)]
+            coords = points[neighbor_count > 2]
             self._bifurcation_points = self._cluster_points(coords, 3.0) if len(coords) > 0 else np.array([]).reshape(0, 3)
         return self._bifurcation_points
     
@@ -380,7 +462,7 @@ class _LandmarkRefiner:
         bifurc_landmarks = ['l-eica', 'r-eica']
         
         for name, coords in self.original_landmarks.items():
-            if coords is None or not isinstance(coords, (list, tuple)) or len(coords) != 3:
+            if coords is None or not isinstance(coords, (list, tuple)) or len(coords) != 3 or not np.all(np.isfinite(coords)):
                 self.refined_landmarks[name] = coords
                 continue
             
@@ -398,10 +480,47 @@ class _LandmarkRefiner:
             
             refined_ras = ijk_to_ras(refined_ijk, self.affine).tolist()
             self.refined_landmarks[name] = tuple(refined_ras)
-            self.stats[name] = {'displacement_mm': dist, 'method': method}
+            self.stats[name] = {'displacement_mm': float(dist), 'method': method,
+                                'effective_source': 'segmentation', 'fallback_reason': None}
         
         return self.refined_landmarks
     
+    def refine_network(self, points, junctions, errors, method, search_radius_mm):
+        candidates = []
+        for values in (points, junctions):
+            if len(values):
+                voxels = np.rint((values - self.affine[:3, 3]) @ np.linalg.inv(self.affine[:3, :3]).T)
+                valid = np.all(np.isfinite(voxels), axis=1) & np.all(voxels >= 0, axis=1) & np.all(voxels < self.segmentation.shape, axis=1)
+                values, voxels = values[valid], voxels[valid].astype(int)
+                values = values[self.segmentation[tuple(voxels.T)] > 0]
+            candidates.append(values)
+        fallback = {}
+        reasons = {}
+        for name, coords in self.original_landmarks.items():
+            if coords is None or not isinstance(coords, (list, tuple)) or len(coords) != 3 or not np.all(np.isfinite(coords)):
+                self.refined_landmarks[name] = coords
+                continue
+            use_junction = method == 'bifurcation' or (method == 'adaptive' and name in ('l-eica', 'r-eica'))
+            radius = search_radius_mm * (1.5 if method == 'adaptive' and use_junction else 1.0)
+            values = candidates[int(use_junction)]
+            if len(values):
+                distances = np.linalg.norm(values - coords, axis=1)
+                index = np.argmin(distances)
+                if distances[index] <= radius:
+                    self.refined_landmarks[name] = tuple(values[index].tolist())
+                    self.stats[name] = {'displacement_mm': float(distances[index]), 'method': method,
+                                        'effective_source': 'vmtk_network', 'fallback_reason': None}
+                    continue
+            fallback[name] = coords
+            reasons[name] = '; '.join(errors) if errors else 'no eligible network candidate within radius'
+        original = self.original_landmarks
+        self.original_landmarks = fallback
+        self.refine_all(method, search_radius_mm)
+        self.original_landmarks = original
+        for name in fallback:
+            self.stats[name]['fallback_reason'] = reasons[name]
+        return self.refined_landmarks
+
     def _snap_to_centerline(self, coords_ijk, search_radius_mm):
         if len(self.centerline_points) == 0:
             return coords_ijk, 0.0

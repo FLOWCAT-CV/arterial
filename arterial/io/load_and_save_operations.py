@@ -136,7 +136,7 @@ def load_vtkpolydata(path):
 
     return vtk_poly_data_reader.GetOutput()
 
-def save_vtkpolydata(vtk_poly_data, path):
+def save_vtkpolydata(vtk_poly_data, path, binary=False):
     """
     Saves a vtkPolyData object to a legacy .vtk file.
 
@@ -147,8 +147,13 @@ def save_vtkpolydata(vtk_poly_data, path):
     path : str
         Path to the file where the vtkPolyData object will be saved.
 
+    binary : bool, optional
+        Writes binary legacy VTK when True, preserving NaN attributes. Default: False.
+
     """
     writer = vtk.vtkPolyDataWriter()
+    if binary:
+        writer.SetFileTypeToBinary()
     writer.SetFileVersion(42)
     writer.SetInputData(vtk_poly_data)
     writer.SetFileName(path)

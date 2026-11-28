@@ -112,6 +112,8 @@ class ArterialProcessor():
                 If True, it it will skip vessel labelling. False by default.
             - skip_feature_extraction : bool, default = False
                 If True, it it will skip feature extraction. False by default.
+            - landmark_refinement_source : string, default = "vmtk_network"
+                Landmark refinement source: "vmtk_network" or "segmentation".
             - resampling : string, default = "torch"
                 Resampling used by nnunet in the segmentation: "scipy" (CPU) or "torch" (GPU).
             - num_threads : int, default = None
@@ -138,6 +140,7 @@ class ArterialProcessor():
         self.skip_vessel_labelling = getattr(args, "skip_vessel_labelling", False)
         self.skip_feature_extraction = getattr(args, "skip_feature_extraction", False)
         self.skip_access_prediction = getattr(args, "skip_access_prediction", False)
+        self.landmark_refinement_source = getattr(args, "landmark_refinement_source", "vmtk_network")
         self.skip_landmark_detection = getattr(args, "skip_landmark_detection", False)
         self.use_vanilla_nnunet = not getattr(args, "cl_dice_nnunet", False)
         self.no_slicing = getattr(args, "no_slicing", False)
@@ -410,7 +413,7 @@ class ArterialProcessor():
             feature_extractor_for_landmark_detection = FeatureExtractor(self.case_dir, self.mode, self.sampling_distance_mm, self.cta_nifti_path)
             try:
                 print("Performing landmark detection...")
-                self.landmark_detector.detect_landmarks_on_cta()
+                self.landmark_detector.detect_landmarks_on_cta(refinement_source=self.landmark_refinement_source)
                 print("done \n")
                 if run_centerline_extraction:
                     # Extract centerlines between detected landmarks/endpoints
@@ -464,11 +467,12 @@ def get_run_settings(args):
     Returns
     -------
     settings : dict
-        Skip flags and segmentation and feature extraction settings, with the processor defaults for missing arguments.
+        Skip flags and segmentation, landmark and feature extraction settings, with defaults for missing arguments.
 
     """
     settings = {flag: getattr(args, flag, False) for flag in SKIP_FLAGS}
     settings.update({
+        "landmark_refinement_source": getattr(args, "landmark_refinement_source", "vmtk_network"),
         "fast_segmentation": getattr(args, "fast_segmentation", False),
         "cl_dice_nnunet": getattr(args, "cl_dice_nnunet", False),
         "no_slicing": getattr(args, "no_slicing", False),
@@ -558,7 +562,11 @@ def is_case_processed(args):
     run_record_path = os.path.join(args.case_dir, getattr(args, "mode", "extracranial_vessels"), RUN_RECORD_FILENAME)
     if not os.path.isfile(run_record_path):
         return False
-    if load_json(run_record_path).get("settings") != get_run_settings(args):
+    previous_settings = load_json(run_record_path).get("settings", {})
+    if not isinstance(previous_settings, dict):
+        return False
+    previous_settings.setdefault("landmark_refinement_source", "segmentation")
+    if previous_settings != get_run_settings(args):
         return False
     return not get_missing_outputs(ArterialProcessor(args))
 

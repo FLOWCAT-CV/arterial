@@ -1,6 +1,7 @@
 #    Copyright 2022-2026 Vall d'Hebron Research Institute (VHIR) and Universitat de Barcelona (UB), Barcelona, Spain.
 #    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import glob
 import os
 import numpy as np
 
@@ -17,7 +18,7 @@ class LandmarkDetector:
     2. CTA + Segmentation detection: Uses two-channel model for potentially better accuracy
     
     Additionally supports post-processing refinement that snaps landmarks to 
-    vessel centerline/bifurcations using the segmentation mask.
+    vessel centerline/bifurcations using VMTK networks with segmentation fallback.
     """
     
     def __init__(self,
@@ -96,9 +97,10 @@ class LandmarkDetector:
                                  use_segmentation_model=True,
                                  refine_with_segmentation=True,
                                  refinement_method='adaptive',
-                                 refinement_radius_mm=5.0):
+                                 refinement_radius_mm=5.0,
+                                 refinement_source='vmtk_network'):
         """
-        Detect landmarks on CTA and optionally save results.
+        Detects landmarks on CTA and optionally saves results.
 
         Parameters
         ----------
@@ -118,10 +120,14 @@ class LandmarkDetector:
         refinement_radius_mm : float
             Maximum search radius for refinement in mm. Default: 5.0.
 
+        refinement_source : str
+            'vmtk_network' (default) or 'segmentation'. Networks fall back to the segmentation.
+
         Returns
         -------
         landmarks_ras_mm_dict : dict
             Dictionary of landmark names to RAS coordinates.
+
         """
         if save:
             os.makedirs(os.path.join(self.case_dir, self.mode), exist_ok=True)
@@ -150,7 +156,7 @@ class LandmarkDetector:
             print("  Using 1-channel model (CTA only)")
         
         if refine_with_segmentation:
-            print(f"  Will refine with segmentation (method={refinement_method})")
+            print(f"  Will refine with {refinement_source} (method={refinement_method})")
 
         self.landmarks_ras_mm_dict, self.landmarks_slicer_json, self.predicted_mask_nifti = \
             infer_landmarks_from_array(
@@ -162,7 +168,9 @@ class LandmarkDetector:
                 use_segmentation_model=use_segmentation_model,
                 refine_with_segmentation=refine_with_segmentation,
                 refinement_method=refinement_method,
-                refinement_radius_mm=refinement_radius_mm
+                refinement_radius_mm=refinement_radius_mm,
+                refinement_source=refinement_source,
+                network_files=sorted(glob.glob(os.path.join(self.case_dir, self.mode, "networks", "network_*.vtk")))
             )
 
         # Save results

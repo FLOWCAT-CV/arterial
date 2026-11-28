@@ -188,45 +188,50 @@ extractor.extract_centerline_between_endpoints(
 
 ## Landmark Refinement
 
-The module includes post-processing refinement that snaps detected landmarks to vessel structures using the segmentation mask.
+Refinement defaults to `refinement_source="vmtk_network"`. The detector reads
+`{case_dir}/{mode}/networks/network_*.vtk`, including branches that are removed
+from the later segment array. Junctions are sampled branch endpoints grouped by
+`Topology` IDs with at least three distinct incident branches. IDs stay local to
+each file. Other snapping uses the sampled network points.
 
-### Refinement Methods
+| Method | eICA landmarks | Other landmarks |
+|---|---|---|
+| `adaptive` (default) | Junctions, within 7.5 mm | Centerline points, within 5 mm |
+| `bifurcation` | Junctions, within 5 mm | Junctions, within 5 mm |
+| `centerline` | Centerline points, within 5 mm | Centerline points, within 5 mm |
 
-| Method | Description | Best For |
-|--------|-------------|----------|
-| `centerline` | Snaps to nearest vessel centerline point | General landmarks |
-| `bifurcation` | Snaps to nearest bifurcation point | Bifurcation landmarks |
-| `adaptive` | Uses `bifurcation` for eICA, `centerline` for others | Default recommendation |
+Distances are measured from the original model prediction in RAS millimetres.
+The table uses the default `refinement_radius_mm=5.0`; adaptive eICA searches
+multiply this radius by 1.5. Network candidates must be finite and inside the
+segmentation at the nearest voxel. Ties follow sorted file order and stable
+candidate order. No continuous polyline projection is performed.
 
-### Refinement Pipeline
+If a suitable network candidate is unavailable, that landmark uses the segmentation
+refiner from its original prediction. This retains the ten largest connected
+components globally, crops empty background with a one-voxel halo, and runs Lee
+skeletonization once, only when needed. Neighbor counts are computed at skeleton
+points. eICA fallback checks clustered skeleton junctions before centerline points.
+If neither meets the distance limit, the prediction is retained.
 
-```
-┌────────────────────┐
-│  Raw Predictions   │
-│  (from U-Net)      │
-└─────────┬──────────┘
-          │
-          ▼
-┌────────────────────┐
-│  Skeletonization   │
-│  (vessel skeleton) │
-└─────────┬──────────┘
-          │
-          ▼
-┌────────────────────┐
-│  Bifurcation       │
-│  Detection         │
-│  (neighbor count)  │
-└─────────┬──────────┘
-          │
-          ▼
-┌────────────────────┐     ┌─────────────────────┐
-│  Snap to Nearest   │────▶│  Refined Landmarks  │
-│  Structure         │     │  (within radius)    │
-└────────────────────┘     └─────────────────────┘
-```
+Use `refinement_source="segmentation"` for the previous refinement behavior, or
+`--landmark_refinement_source segmentation` with the CLI. The tutorial JSON accepts
+`landmark_refinement_source`. Completion records without this setting are treated as
+segmentation runs, so they are rerun under the new default.
 
-The refinement reports displacement statistics showing how far each landmark moved.
+Array-level inference and `refine_landmarks_with_segmentation` accept an optional
+`network_files` sequence; standalone calls without files use segmentation fallback.
+Per-landmark progress statistics report displacement, effective source and fallback
+reason. Landmark JSON and inference return formats are unchanged. Network objects
+and candidate arrays are temporary to refinement and are not retained by the detector;
+`release_memory()` clears its loaded volumes as before.
+
+New networks use binary legacy VTK to preserve NaN radius attributes. Refinement
+validates geometry, connectivity and topology and does not use radius values.
+Unreadable legacy files are reported and use fallback; existing files are not rewritten.
+The neural model, preprocessing resolution and subsequent VMTK path extraction are unchanged.
+These checks establish software behavior and coverage, not anatomical accuracy.
+Measured coverage and downstream changes, including a reproducible per-path
+regression, are documented in the [validation report](../reports/landmark_refinement.md).
 
 ---
 
@@ -309,6 +314,7 @@ Multi-label NIfTI mask with the following encoding:
 | `save` | bool | `True` | Whether to save results to disk |
 | `use_segmentation_model` | bool | `True` | Use 2-channel model (CTA + segmentation) |
 | `refine_with_segmentation` | bool | `True` | Refine landmarks by snapping to vessels |
+| `refinement_source` | str | `"vmtk_network"` | Network candidates with segmentation fallback, or `"segmentation"` |
 | `refinement_method` | str | `'adaptive'` | Refinement method: `'centerline'`, `'bifurcation'`, or `'adaptive'` |
 | `refinement_radius_mm` | float | `5.0` | Maximum search radius for refinement (mm) |
 

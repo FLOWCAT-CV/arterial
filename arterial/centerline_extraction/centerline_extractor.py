@@ -215,7 +215,7 @@ class CenterlineExtractor():
                 print(f"Saving centerline model {idx} to {os.path.join(self.centerlines_dir_path, f'centerlines_{idx}.vtk')}")
                 save_vtkpolydata(centerline_model, os.path.join(self.centerlines_dir_path, f"centerlines_{idx}.vtk"))
                 print(f"Saving network model {idx} to {os.path.join(self.networks_dir_path, f'network_{idx}.vtk')}")
-                save_vtkpolydata(self.network_list[idx], os.path.join(self.networks_dir_path, f"network_{idx}.vtk"))
+                save_vtkpolydata(self.network_list[idx], os.path.join(self.networks_dir_path, f"network_{idx}.vtk"), binary=True)
                 print(f"Saving endpoints model {idx} to {os.path.join(self.endpoints_dir_path, f'endpoints_{idx}.json')}")
                 save_json(self.endpoints_json_list[idx], os.path.join(self.endpoints_dir_path, f"endpoints_{idx}.json"))
         

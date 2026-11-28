@@ -164,6 +164,21 @@ class TestMultipleCases(ArterialTestCase):
         self.assertEqual(process.call_args[0][0].case_dir, self.case_dirs[1])
         self.assertEqual(process.call_args[0][0].num_threads, 4)
 
+    def test_old_records_mean_segmentation_refinement(self):
+        args = self.single_case_args(self.case_dirs[0], self.args())
+        settings = processor_module.get_run_settings(args)
+        settings.pop("landmark_refinement_source")
+        path = os.path.join(args.case_dir, "extracranial_vessels", "arterial_run.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as handle:
+            json.dump({"settings": settings}, handle)
+        self.assertFalse(processor_module.is_case_processed(args))
+        args.landmark_refinement_source = "segmentation"
+        self.assertTrue(processor_module.is_case_processed(args))
+        with open(path, "w") as handle:
+            json.dump({"settings": None}, handle)
+        self.assertFalse(processor_module.is_case_processed(args))
+
     def test_case_completed_with_other_settings_is_processed_again(self):
         self.write_run_record(self.case_dirs[0], self.args(resampling="scipy"))
         with mock.patch.object(processor_module, "process_single_case", return_value={"total_time": 0}):

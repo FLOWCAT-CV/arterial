@@ -119,3 +119,10 @@ shipped with the repository. No patient identifiers are included in this report.
 The fast unittest tier ran 256 tests successfully, with 18 skipped. The full slow
 fixture suite was not run. Real GPU
 validation used the complete pipeline on the cases above instead.
+
+## Subsequent landmark refinement change
+
+The measurements above predate the VMTK-first default. See
+[landmark refinement validation](landmark_refinement.md) for the separate comparison
+of network refinement and the optimized segmentation fallback, including fresh
+pipeline and fixed-prediction downstream results.
