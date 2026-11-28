@@ -130,9 +130,11 @@ class TestGraphHelpers(unittest.TestCase):
         graph = nx.Graph()
         graph.add_edge(0, 1, cell_id=7, vessel_type=2, vessel_type_name="LCCA")
         graph.add_edge(1, 2, cell_id=3, vessel_type=0, vessel_type_name="AA")
+        # intracranial classes of the unified labeller count as "other" downstream
+        graph.add_edge(2, 3, cell_id=5, vessel_type=16, vessel_type_name="RMCA")
         types, names = fe_utils.get_predicted_vessels_dict(graph)
-        self.assertEqual(types, {7: 2, 3: 0})
-        self.assertEqual(names, {7: "LCCA", 3: "AA"})
+        self.assertEqual(types, {7: 2, 3: 0, 5: 0})
+        self.assertEqual(names, {7: "LCCA", 3: "AA", 5: "other"})
 
     def test_hierarchical_order_on_path_and_fork(self):
         path = nx.path_graph(4)
