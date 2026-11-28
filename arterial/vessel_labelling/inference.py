@@ -12,22 +12,27 @@ from torch_geometric.nn.models import GAT
 from arterial import model_registry
 from arterial.vessel_labelling.utils import EVCDatasetInference, get_edge_transforms
 from arterial.vessel_labelling.models import ResGAT
+from arterial.vessel_labelling.unified.inference import predict_unified_vessel_types
 from arterial.io.load_and_save_operations import load_json
 
-# Weights directory (inside models/vessel_labelling) of each extracranial model version.
-# "legacy" is the original GATv2 (radius_only edges), kept for reproducibility.
-EXTRACRANIAL_MODEL_DIRS = {"default": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
+# Weights directory (inside models/vessel_labelling) of each model version. "default" is the unified
+# labeller (22 intra- and extracranial classes, segment and centerline-point outputs); "resgat" (the
+# default until v3) and "legacy" (the original GATv2) are the 14-class extracranial models, kept for
+# reproducibility. "unified_point" is an alias of "default".
+MODEL_DIRS = {"default": "unified_point", "unified_point": "unified_point", "resgat": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
+# Model versions that label intracranial vessels and skeleton centerlines
+UNIFIED_MODEL_VERSIONS = ("default", "unified_point")
 
-def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model_version="default"):
+def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model_version="default", split_segments=True):
     """
     Performs inference of segments graph with a trained graph neural network. 
     
-    The implemented model is a node classification GATv2 network. Since in the original 
-    form of the graphs, vessels are encoded by edges, we first transform the graphs into "node 
-    form", where edges turn into nodes. Edges connect vessels that share bifurcations in the 
-    original graph.
+    The default model is the unified labeller (unified.inference.predict_unified_vessel_types), which
+    labels intra- and extracranial vessels and can split a segment where its label changes. The
+    "resgat" and "legacy" versions are node classification networks on the graph in "node form", where
+    segments turn into nodes connected when they share a bifurcation; they label extracranial vessels only.
 
-    Then inference is performed using one trained model or a 5-fold ensemble.
+    Inference is performed using one trained model or a 5-model ensemble.
 
     Parameters
     ----------
@@ -38,8 +43,10 @@ def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model
     ensemble : bool, optional
         Whether to use an ensemble of 5 models. The default is True.
     model_version : string, optional
-        Extracranial model version, a key of EXTRACRANIAL_MODEL_DIRS. "default" is the ResGAT
-        (topological edges, root-centred positions) and "legacy" the original GATv2. The default is "default".
+        Model version, a key of MODEL_DIRS: "default" (unified labeller), "resgat" (ResGAT, topological
+        edges, root-centred positions) or "legacy" (the original GATv2). The default is "default".
+    split_segments : bool, optional
+        Unified labeller only: split segments where the point labels change. The default is True.
 
     Returns
     -------
@@ -47,22 +54,22 @@ def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model
         Graph in edge form, where edges encode vessels and have predicted vessel types.
 
     """
-    if mode == "extracranial_vessels":
-        if model_version not in EXTRACRANIAL_MODEL_DIRS:
-            raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(EXTRACRANIAL_MODEL_DIRS)}.")
-        model_dir = EXTRACRANIAL_MODEL_DIRS[model_version]
-        if not os.path.isdir(model_registry.model_path("vessel_labelling", model_dir)):
-            raise FileNotFoundError(f"Vessel labelling weights for model_version '{model_version}' not found in "
-                                    f"{model_registry.model_path('vessel_labelling', model_dir)}. Re-run download_models.sh.")
-        # Perform inference with the trained model
-        if ensemble:
-            predicted_graph = predict_extracranial_vessel_types_ensemble(graph, model_dir)
-        else:
-            predicted_graph = predict_extracranial_vessel_types(graph, model_dir)
-        return predicted_graph
-    
-    elif mode == "intracranial_vessels":
-        raise NotImplementedError("Intracranial vessel labelling is not implemented yet.")
+    if model_version not in MODEL_DIRS:
+        raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(MODEL_DIRS)}.")
+    if mode not in ["extracranial_vessels", "intracranial_vessels"]:
+        raise ValueError("mode should be either 'extracranial_vessels' or 'intracranial_vessels'.")
+    if mode == "intracranial_vessels" and model_version not in UNIFIED_MODEL_VERSIONS:
+        raise NotImplementedError(f"model_version '{model_version}' labels extracranial vessels only; intracranial labelling needs model_version='default'.")
+    model_dir = MODEL_DIRS[model_version]
+    if not os.path.isdir(model_registry.model_path("vessel_labelling", model_dir)):
+        raise FileNotFoundError(f"Vessel labelling weights for model_version '{model_version}' not found in "
+                                f"{model_registry.model_path('vessel_labelling', model_dir)}. Re-run download_models.sh.")
+    # Perform inference with the trained model
+    if model_version in UNIFIED_MODEL_VERSIONS:
+        return predict_unified_vessel_types(graph, model_dir, ensemble, split_segments)
+    if ensemble:
+        return predict_extracranial_vessel_types_ensemble(graph, model_dir)
+    return predict_extracranial_vessel_types(graph, model_dir)
 
 def load_vessel_labelling_model(checkpoint_path, device):
     """

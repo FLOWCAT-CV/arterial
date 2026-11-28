@@ -128,3 +128,53 @@ def _clean(segments, spacing, spur_mm, min_component_mm):
     for a, b, c in segs.values():
         comp_len[find(a)] = comp_len.get(find(a), 0) + seg_len(c)
     return [s for s in segs.values() if comp_len[find(s[0])] >= min_component_mm]
+
+def skeleton_segments_array(mask, affine, origin = None, **kwargs):
+    """
+    Skeleton centerline segments (skeleton_segments) in the centerline_segments_array format of the
+    VMTK centerlines: an object array with one row per segment, [:, 0] point coordinates and [:, 1]
+    radii. The ends of the segments that meet at a node are moved to the node centroid, so that
+    build_nx_graph_from_segments_array joins them, and parallel segments between the same two nodes
+    (loops such as a duplicated Acom) are cut at their middle point, so that the graph keeps both.
+
+    Parameters
+    ----------
+    mask : numpy.array
+        Binary vessel mask.
+    affine : numpy.array
+        4x4 voxel-to-world (RAS mm) affine of the mask.
+    origin : numpy.array, optional
+        Subtracted from the coordinates (e.g. the LPI corner of the image, as the VMTK centerlines). The
+        default is None (world coordinates).
+    **kwargs
+        skeleton_segments parameters.
+
+    Returns
+    -------
+    centerline_segments_array : numpy.array
+        Object array (segments x 2).
+
+    """
+    segments = skeleton_segments(mask, affine, **kwargs)
+    origin = np.zeros(3) if origin is None else np.asarray(origin, float)
+    ends = {}
+    for a, b, p, _r in segments:
+        ends.setdefault(a, []).append(p[0]); ends.setdefault(b, []).append(p[-1])
+    centroid = {n: np.mean(v, axis = 0) for n, v in ends.items()}
+    rows, pairs = [], set()
+    for a, b, p, r in segments:
+        p = p.copy()
+        p[0], p[-1] = centroid[a], centroid[b]
+        pair = (min(a, b), max(a, b))
+        if pair in pairs:
+            if len(p) < 3:
+                continue
+            m = len(p) // 2
+            rows += [(p[:m + 1], r[:m + 1]), (p[m:], r[m:])]
+        else:
+            rows.append((p, r))
+        pairs.add(pair)
+    out = np.empty((len(rows), 2), dtype = object)
+    for i, (p, r) in enumerate(rows):
+        out[i, 0], out[i, 1] = p - origin, np.asarray(r, float)
+    return out
