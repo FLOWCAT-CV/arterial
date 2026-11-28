@@ -6,9 +6,9 @@ import os
 import numpy as np
 
 from arterial.vessel_labelling.preprocessing.preprocessing import build_nx_graph_from_segments_array
-from arterial.vessel_labelling.inference import perform_inference, UNIFIED_MODEL_VERSIONS
+from arterial.vessel_labelling.inference import perform_inference, check_model_version
 from arterial.vessel_labelling.utils import make_graph_plot
-from arterial.io.load_and_save_operations import load_pickle, save_pickle, load_numpy, save_numpy
+from arterial.io.load_and_save_operations import load_pickle, save_pickle, load_numpy, save_numpy, load_nifti
 
 CENTERLINE_METHODS = ["vmtk", "skeleton"]
 
@@ -62,7 +62,6 @@ class VesselLabeller():
 
         self.segments_graph_path = os.path.join(self.case_dir, self.mode, "segments_graph.pickle")
         self.segments_graph_pred_path = os.path.join(self.case_dir, self.mode, "segments_graph_pred.pickle")
-        self.segments_array_pred_path = os.path.join(self.case_dir, self.mode, "segments_array_pred.npy")
         self.segments_graph_plot_path = os.path.join(self.case_dir, self.mode, "segments_graph.png")
         self.segments_graph_pred_plot_path = os.path.join(self.case_dir, self.mode, "segments_graph_pred.png")
 
@@ -127,13 +126,12 @@ class VesselLabeller():
         -------
 
         """
-        import nibabel as nib
         from arterial.vessel_labelling.unified.skeleton import skeleton_segments_array
         from arterial.centerline_extraction.postprocessing.postprocessing import compute_lpi_corner_coordinates
         if not os.path.isfile(self.segmentation_path):
             raise FileNotFoundError(f"Segmentation not found in {self.segmentation_path}")
         print("Extracting skeleton centerlines...")
-        segmentation = nib.load(self.segmentation_path)
+        segmentation = load_nifti(self.segmentation_path)
         mask = np.asanyarray(segmentation.dataobj) > 0
         corner = compute_lpi_corner_coordinates(segmentation.affine, mask.shape)
         self.centerline_segments_array = skeleton_segments_array(mask, segmentation.affine, origin=corner)
@@ -145,10 +143,6 @@ class VesselLabeller():
         """
         This method calls perform_inference to label the segments graph generated in preprocessing,
         with one trained model or an ensemble of models.
-
-        Besides the predicted graph, it saves `{mode}/segments_array_pred.npy`, the centerline segments
-        array with one row per edge of the predicted graph (row = cell_id). It equals the input array
-        unless the unified model split segments, and it is what feature extraction reads.
 
         Parameters
         ----------
@@ -174,8 +168,7 @@ class VesselLabeller():
 
         # Perform sanity check on the segments graph
         self.segments_graph_sanity_check()
-        if self.centerline_method == "skeleton" and model_version not in UNIFIED_MODEL_VERSIONS:
-            raise ValueError(f"model_version '{model_version}' was trained on VMTK centerlines only; skeleton centerlines need model_version='default'.")
+        check_model_version(model_version, self.mode, self.centerline_method)
             
         print("Predicting vessel types...")
         self.segments_graph_pred = perform_inference(self.segments_graph, self.mode, ensemble, model_version, split_segments)
@@ -183,37 +176,8 @@ class VesselLabeller():
         if save:
             print(f"Saving predicted segments graph to {self.segments_graph_pred_path}")
             save_pickle(self.segments_graph_pred, self.segments_graph_pred_path)
-            print(f"Saving predicted segments array to {self.segments_array_pred_path}")
-            save_numpy(self.segments_array_pred(), self.segments_array_pred_path)
             print(f"Saving predicted segments graph plot to {self.segments_graph_pred_plot_path}")
             make_graph_plot(self.segments_graph_pred, label="vessel_type_name", output_path=self.segments_graph_pred_plot_path)
-
-    def segments_array_pred(self):
-        """
-        Builds the centerline segments array of the predicted graph: one row per cell_id, with the
-        coordinates and radii of its edge ([:, 0] and [:, 1], as centerline_segments_array). Rows
-        without an edge (input segments with a single point) keep the input row.
-
-        Parameters
-        ----------
-
-        Returns
-        -------
-        segments_array_pred : numpy.array
-            Object array (cell_ids x 2).
-
-        """
-        if self.centerline_segments_array is None and os.path.isfile(self.centerline_segments_array_path):
-            self._load_centerline_segments_array()
-        edges = {int(e["cell_id"]): e for _u, _v, e in self.segments_graph_pred.edges(data=True)}
-        n = max(max(edges) + 1, 0 if self.centerline_segments_array is None else len(self.centerline_segments_array))
-        out = np.empty((n, 2), dtype=object)
-        for cell_id in range(n):
-            if cell_id in edges:
-                out[cell_id, 0], out[cell_id, 1] = edges[cell_id]["coordinate_array"], edges[cell_id]["radius_array"]
-            else:
-                out[cell_id, 0], out[cell_id, 1] = self.centerline_segments_array[cell_id, 0], self.centerline_segments_array[cell_id, 1]
-        return out
 
     def segments_graph_sanity_check(self):
         """

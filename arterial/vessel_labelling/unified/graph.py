@@ -5,33 +5,8 @@ import numpy as np
 import torch
 from torch_geometric.data import Data
 
-# Unified class set: the 14 extracranial classes of the legacy and ResGAT models, then the intracranial ones.
-# ICA is one class per side (neck to terminal bifurcation); ACA is one midline class (A1, A2, A3).
-UNIFIED_CLASSES = ["other", "AA", "BT", "RCCA", "LCCA", "RSA", "LSA", "RVA", "LVA", "RICA", "LICA", "RECA", "LECA", "BA",
-                   "RPCA", "LPCA", "RMCA", "LMCA", "RPcom", "LPcom", "Acom", "ACA"]
-# The 14 classes of the extracranial models (ids 0-13), which feature extraction and access prediction use
-EXTRACRANIAL_CLASSES = UNIFIED_CLASSES[:14]
+from arterial.vessel_labelling.unified.classes import UNIFIED_CLASSES, EXTRACRANIAL_CLASSES, to_extracranial
 
-def to_extracranial(vessel_type_name):
-    """
-    Maps a vessel type name to the 14 extracranial classes: intracranial classes become "other".
-
-    Parameters
-    ----------
-    vessel_type_name : string
-        Vessel type name (UNIFIED_CLASSES).
-
-    Returns
-    -------
-    vessel_type : int
-        Extracranial vessel type id.
-    vessel_type_name : string
-        Extracranial vessel type name.
-
-    """
-    if vessel_type_name in EXTRACRANIAL_CLASSES:
-        return EXTRACRANIAL_CLASSES.index(vessel_type_name), vessel_type_name
-    return 0, "other"
 # Points are resampled at FEATURE_SPACING_MM for the segment features and stored at POINT_SPACING_MM, so that
 # VMTK (~0.3 mm) and skeleton (voxel) centerlines give the same features
 FEATURE_SPACING_MM = 0.5
@@ -55,6 +30,23 @@ class DenseSegData(Data):
         if key == "dense_edge_index":
             return 1
         return super().__cat_dim__(key, value, *args, **kwargs)
+
+def arc_length(points):
+    """
+    Cumulative arc length along a polyline.
+
+    Parameters
+    ----------
+    points : numpy.array
+        Point coordinates (n x 3).
+
+    Returns
+    -------
+    s : numpy.array
+        Arc length at each point, from 0 at the first one.
+
+    """
+    return np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points, axis = 0), axis = 1))]
 
 def resample_polyline(points, radii, spacing_mm, min_intervals = 2):
     """
@@ -84,7 +76,7 @@ def resample_polyline(points, radii, spacing_mm, min_intervals = 2):
     points, radii = points[keep], radii[keep]
     if len(points) == 1:
         points, radii = np.vstack([points, points]), np.concatenate([radii, radii])
-    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis = 0), axis = 1))])
+    s = arc_length(points)
     n = max(min_intervals, int(round(s[-1] / spacing_mm)))
     t = np.linspace(0.0, s[-1], n + 1)
     return np.stack([np.interp(t, s, points[:, k]) for k in range(3)], axis = 1), np.interp(t, s, radii)
@@ -265,8 +257,9 @@ def to_data(graph, mean, std, head_mm = 120.0, dense = None):
     x = graph["x"].clone()
     ref = reference(graph, head_mm)
     x[:, 8:11] = graph["pos"] + graph["center"] - ref
+    segment_data = dict(x = (x - mean) / std, edge_index = graph["edge_index"], num_nodes = len(x))
     if dense is None:
-        return Data(x = (x - mean) / std, edge_index = graph["edge_index"], num_nodes = len(x))
+        return Data(**segment_data)
     dense_x = torch.cat([(dense["pos"] - ref) / std[8], ((dense["radius"] - mean[1]) / std[1]).view(-1, 1), dense["tangent"], dense["junction"].view(-1, 1)], 1)
-    return DenseSegData(x = (x - mean) / std, edge_index = graph["edge_index"], num_nodes = len(x), dense_x = dense_x, dense_pos = dense["pos"],
-                        dense_edge_index = dense["edge_index"], pool_point = dense["pool_point"], pool_seg = dense["pool_seg"])
+    return DenseSegData(**segment_data, dense_x = dense_x, dense_pos = dense["pos"], dense_edge_index = dense["edge_index"],
+                        pool_point = dense["pool_point"], pool_seg = dense["pool_seg"])

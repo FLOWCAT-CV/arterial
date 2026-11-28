@@ -38,6 +38,13 @@ def skeleton_segments(mask, affine, spur_mm = 3.0, min_component_mm = 20.0, smoo
     from skimage.morphology import skeletonize
     from skan import Skeleton
     mask = np.asarray(mask) > 0
+    if not mask.any():
+        return []
+    # work inside the bounding box of the mask plus one background voxel, which gives the same skeleton and
+    # distances as the whole volume at a fraction of its memory
+    box = tuple(slice(max(sl.start - 1, 0), min(sl.stop + 1, n)) for sl, n in zip(ndimage.find_objects(mask.astype(np.uint8))[0], mask.shape))
+    offset = np.array([sl.start for sl in box])
+    mask = mask[box]
     spacing = np.sqrt((np.asarray(affine)[:3, :3] ** 2).sum(0))
     edt = ndimage.distance_transform_edt(mask, sampling = spacing)
     skel = skeletonize(mask) > 0
@@ -58,7 +65,7 @@ def skeleton_segments(mask, affine, spur_mm = 3.0, min_component_mm = 20.0, smoo
             continue
         segments.append([int(a), int(b), voxels[path]])
     segments = _clean(segments, spacing, spur_mm, min_component_mm)
-    world = lambda v: (affine @ np.c_[v, np.ones(len(v))].T).T[:, :3]
+    world = lambda v: (affine @ np.c_[v + offset, np.ones(len(v))].T).T[:, :3]
     out = []
     for a, b, chain in segments:
         p = world(chain)

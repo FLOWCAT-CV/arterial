@@ -4,7 +4,7 @@
 import os
 import numpy as np
 from arterial.feature_extraction.graph_builder import build_local_graph, build_individual_centerline_graph_from_vtkpolydata
-from arterial.feature_extraction.utils import resample_centerline_segments_array, make_graph_plot, centerline_sanity_check
+from arterial.feature_extraction.utils import resample_centerline_segments_array, make_graph_plot, centerline_sanity_check, segments_array_from_graph
 from arterial.feature_extraction.local_features.feature_extraction import perform_local_feature_extraction, perform_local_feature_extraction_individual_centerline
 from arterial.feature_extraction.segment_features.feature_extraction import perform_segment_feature_extraction
 from arterial.feature_extraction.segment_features.utils import plot_single_segments, extract_segment_features
@@ -48,8 +48,7 @@ class FeatureExtractor():
             Path to the original CTA nifti file. If not provided, the CTA should be in nifti format, the
             name convention used should be case_dir/cta.nii.gz it should be located in the self.case_dir directory.
         centerline_segments_array_path : string or path-like object, optional
-            Path to centerline segments array. If None, it will be set to case_dir/{mode}/segments_array_pred.npy (written by
-            vessel labelling, one row per predicted segment), or case_dir/{mode}/centerline_segments_array.npy if that does not exist.
+            Path to centerline segments array. If None, it will be set to case_dir/{mode}/centerline_segments_array.npy. 
             The default is None.
         branch_model_path : string or path-like object, optional
             Path to the trained model for branch prediction. If None, it will be set to case_dir/{mode}_branch_model.vtk. The default is None.
@@ -68,10 +67,7 @@ class FeatureExtractor():
         else:
             self.cta_nifti_path = cta_nifti_path
         if centerline_segments_array_path is None:
-            # segments array of the predicted graph (vessel labelling), which has the rows of split segments
-            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "segments_array_pred.npy")
-            if not os.path.isfile(self.centerline_segments_array_path):
-                self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "centerline_segments_array.npy")
+            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "centerline_segments_array.npy")
         else:
             self.centerline_segments_array_path = centerline_segments_array_path
         if branch_model_path is None:
@@ -151,14 +147,16 @@ class FeatureExtractor():
         if save: os.makedirs(os.path.join(self.case_dir, self.mode), exist_ok=True)
         if self.centerline_segments_array is None:
             self._load_centerline_segments_array()
+        if self.segments_graph is None:
+            self._load_segments_graph_pred()
+        # rows of the predicted segments (the unified labeller splits segments where their label changes)
+        self.centerline_segments_array = segments_array_from_graph(self.segments_graph, self.centerline_segments_array)
         if resample:
             from time import time
             start_time = time()
             print(f"Resampling centerline segments array to {self.sampling_distance_mm} mm")
             self.centerline_segments_array = resample_centerline_segments_array(self.centerline_segments_array, self.sampling_distance_mm)
             print(f"Centerline segments array resampled ({time() - start_time:.2f} seconds)")
-        if self.segments_graph is None:
-            self._load_segments_graph_pred()
         self.local_graph = build_local_graph(self.centerline_segments_array, self.segments_graph, self.sampling_distance_mm)
 
         if save:

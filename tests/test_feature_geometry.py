@@ -128,13 +128,29 @@ class TestGraphHelpers(unittest.TestCase):
 
     def test_predicted_vessels_dict(self):
         graph = nx.Graph()
-        graph.add_edge(0, 1, cell_id=7, vessel_type=2, vessel_type_name="LCCA")
-        graph.add_edge(1, 2, cell_id=3, vessel_type=0, vessel_type_name="AA")
+        graph.add_edge(0, 1, cell_id=7, vessel_type=4, vessel_type_name="LCCA")
+        graph.add_edge(1, 2, cell_id=3, vessel_type=1, vessel_type_name="AA")
         # intracranial classes of the unified labeller count as "other" downstream
         graph.add_edge(2, 3, cell_id=5, vessel_type=16, vessel_type_name="RMCA")
         types, names = fe_utils.get_predicted_vessels_dict(graph)
-        self.assertEqual(types, {7: 2, 3: 0, 5: 0})
+        self.assertEqual(types, {7: 4, 3: 1, 5: 0})
         self.assertEqual(names, {7: "LCCA", 3: "AA", 5: "other"})
+
+    def test_segments_array_from_graph_adds_split_rows(self):
+        array = np.empty((3, 2), dtype=object)
+        for i in range(3):
+            array[i, 0], array[i, 1] = np.full((2, 3), float(i)), np.full(2, 1.0)
+        graph = nx.Graph()
+        graph.add_edge(0, 1, cell_id=0, coordinate_array=array[0, 0], radius_array=array[0, 1])
+        # cell 1 split into cell 1 and a new cell 3; cell 2 (a single point) has no edge
+        graph.add_edge(1, 2, cell_id=1, coordinate_array=np.zeros((2, 3)) + 5, radius_array=np.ones(2))
+        graph.add_edge(2, 3, cell_id=3, coordinate_array=np.zeros((3, 3)) + 7, radius_array=np.ones(3))
+        out = fe_utils.segments_array_from_graph(graph, array)
+        self.assertEqual(out.shape, (4, 2))
+        self.assertIs(out[0, 0], array[0, 0])
+        self.assertEqual(float(out[1, 0][0, 0]), 5.0)
+        self.assertIs(out[2, 0], array[2, 0])
+        self.assertEqual(len(out[3, 0]), 3)
 
     def test_hierarchical_order_on_path_and_fork(self):
         path = nx.path_graph(4)

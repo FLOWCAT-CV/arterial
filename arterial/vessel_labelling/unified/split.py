@@ -3,6 +3,8 @@
 
 import numpy as np
 
+from arterial.vessel_labelling.unified.graph import arc_length
+
 def label_runs(point_prob, spacing_mm, min_run_mm = 6.0):
     """
     Splits the interior points of a segment (in order along it) into runs of one label. Runs shorter
@@ -58,7 +60,7 @@ def cut_polyline(points, radii, fractions):
 
     """
     points, radii = np.asarray(points, float), np.asarray(radii, float)
-    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points, axis = 0), axis = 1))]
+    s = arc_length(points)
     pieces, start_p, start_r, i0 = [], points[:1], radii[:1], 1
     for t in fractions:
         d = t * s[-1]

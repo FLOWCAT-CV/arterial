@@ -204,9 +204,6 @@ def supersegment_prediction(local_graph):
     predicted_configurations = {}
     predicted_vessel_type_names = local_graph.graph["predicted_vessel_type_names"]
 
-    # Get coordinate array
-    segments_coordinate_array = local_graph.graph["centerline_segments_array"][0]
-
     # Create supersegment_candidates, storing all nodes for all possible paths for each access startNode (hierarchy == 0)
     supersegment_candidates = {}
     # Initialize dicts for supersegment and bifurcating segments cell_ids and vessel_types
@@ -225,14 +222,6 @@ def supersegment_prediction(local_graph):
         supersegment_candidates[access] = []
         # This is used to avoid advancing over finished supersegments segments (supersegment candidates are added when an endnode is reached)
         finished_paths = []
-        # This is necessary to include segments with only one node in the path computations (sometimes happens when two bifurcations are very close)
-        number_of_nodes_for_cell_id = {}
-        for cell_id in range(len(segments_coordinate_array)):
-            number_of_nodes = 0
-            for node in local_graph:
-                if local_graph.nodes[node]["cell_id"] == cell_id:
-                    number_of_nodes += 1
-            number_of_nodes_for_cell_id[cell_id] = number_of_nodes
 
         # Now, we loop over all nodes and stack them depending on the hierarchy indices for each access
         # Every time we find a bifurcation, we create a new path. From here, we can extract a cell_id sequence for each of the paths    

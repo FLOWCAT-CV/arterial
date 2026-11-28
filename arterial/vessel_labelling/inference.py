@@ -18,10 +18,33 @@ from arterial.io.load_and_save_operations import load_json
 # Weights directory (inside models/vessel_labelling) of each model version. "default" is the unified
 # labeller (22 intra- and extracranial classes, segment and centerline-point outputs); "resgat" (the
 # default until v3) and "legacy" (the original GATv2) are the 14-class extracranial models, kept for
-# reproducibility. "unified_point" is an alias of "default".
-MODEL_DIRS = {"default": "unified_point", "unified_point": "unified_point", "resgat": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
-# Model versions that label intracranial vessels and skeleton centerlines
-UNIFIED_MODEL_VERSIONS = ("default", "unified_point")
+# reproducibility.
+MODEL_DIRS = {"default": "unified_point", "resgat": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
+
+def check_model_version(model_version, mode = "extracranial_vessels", centerline_method = "vmtk"):
+    """
+    Checks that a model version exists and can label the given mode and centerlines: the "resgat" and
+    "legacy" models were trained on extracranial VMTK centerlines only.
+
+    Parameters
+    ----------
+    model_version : string
+        Model version, a key of MODEL_DIRS.
+    mode : string, optional
+        "extracranial_vessels" or "intracranial_vessels". The default is "extracranial_vessels".
+    centerline_method : string, optional
+        "vmtk" or "skeleton". The default is "vmtk".
+
+    Returns
+    -------
+
+    """
+    if model_version not in MODEL_DIRS:
+        raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(MODEL_DIRS)}.")
+    if model_version != "default" and mode != "extracranial_vessels":
+        raise NotImplementedError(f"model_version '{model_version}' labels extracranial vessels only; intracranial labelling needs model_version='default'.")
+    if model_version != "default" and centerline_method != "vmtk":
+        raise ValueError(f"model_version '{model_version}' was trained on VMTK centerlines only; skeleton centerlines need model_version='default'.")
 
 def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model_version="default", split_segments=True):
     """
@@ -54,18 +77,13 @@ def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model
         Graph in edge form, where edges encode vessels and have predicted vessel types.
 
     """
-    if model_version not in MODEL_DIRS:
-        raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(MODEL_DIRS)}.")
-    if mode not in ["extracranial_vessels", "intracranial_vessels"]:
-        raise ValueError("mode should be either 'extracranial_vessels' or 'intracranial_vessels'.")
-    if mode == "intracranial_vessels" and model_version not in UNIFIED_MODEL_VERSIONS:
-        raise NotImplementedError(f"model_version '{model_version}' labels extracranial vessels only; intracranial labelling needs model_version='default'.")
+    check_model_version(model_version, mode)
     model_dir = MODEL_DIRS[model_version]
     if not os.path.isdir(model_registry.model_path("vessel_labelling", model_dir)):
         raise FileNotFoundError(f"Vessel labelling weights for model_version '{model_version}' not found in "
                                 f"{model_registry.model_path('vessel_labelling', model_dir)}. Re-run download_models.sh.")
     # Perform inference with the trained model
-    if model_version in UNIFIED_MODEL_VERSIONS:
+    if model_version == "default":
         return predict_unified_vessel_types(graph, model_dir, ensemble, split_segments)
     if ensemble:
         return predict_extracranial_vessel_types_ensemble(graph, model_dir)

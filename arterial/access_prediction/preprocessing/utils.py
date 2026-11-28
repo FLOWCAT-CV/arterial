@@ -5,10 +5,8 @@ import networkx as nx
 import numpy as np
 
 from arterial.feature_extraction.segment_features.utils import extract_segment_features, extract_dual_segment_features
-from arterial.vessel_labelling.unified.graph import EXTRACRANIAL_CLASSES, to_extracranial
 
-# ArterialGNet one-hots use the 14 extracranial classes; other names (intracranial classes of the unified labeller) count as "other"
-vessel_type_dict = dict(zip(EXTRACRANIAL_CLASSES, np.arange(14)))
+vessel_type_dict = dict(zip(["other", "AA", "BT", "RCCA", "LCCA", "RSA", "LSA", "RVA", "LVA", "RICA", "LICA", "RECA", "LECA", "BA"], np.arange(14)))
 
 def clean_supersegment(supersegment):
     """
@@ -194,16 +192,16 @@ def get_onehot_encoded_vessel_type(vessel_type_name):
     """
     if isinstance(vessel_type_name, str):
         onehot_encoded_vessel_type = np.zeros(14)
-        onehot_encoded_vessel_type[to_extracranial(vessel_type_name)[0]] = 1
+        onehot_encoded_vessel_type[vessel_type_dict[vessel_type_name]] = 1
     elif isinstance(vessel_type_name, list):
         onehot_encoded_vessel_type = np.zeros(14)
         for vessel_type in vessel_type_name:
-            onehot_encoded_vessel_type[to_extracranial(vessel_type)[0]] = 1
+            onehot_encoded_vessel_type[vessel_type_dict[vessel_type]] = 1
     
     return onehot_encoded_vessel_type
 
 def get_vessel_type(vessel_type_name):
-    return to_extracranial(vessel_type_name)[0]
+    return vessel_type_dict[vessel_type_name]
 
 def clean_node(node_data):
     """

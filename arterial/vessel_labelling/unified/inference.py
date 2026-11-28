@@ -9,7 +9,7 @@ from arterial import model_registry
 from arterial.io.load_and_save_operations import load_json
 from arterial.vessel_labelling.models import ResGAT, DensePointTwoLevel
 from arterial.vessel_labelling.preprocessing.utils import extract_features_for_labelling
-from arterial.vessel_labelling.unified.graph import segments_from_nx_graph, build_segment_graph, build_dense_graph, to_data
+from arterial.vessel_labelling.unified.graph import segments_from_nx_graph, build_segment_graph, build_dense_graph, to_data, arc_length
 from arterial.vessel_labelling.unified.split import label_runs, cut_polyline
 
 def load_unified_model(checkpoint_path, device):
@@ -135,18 +135,20 @@ def label_segments_graph(graph, segments, seg_prob, point_prob, pool_seg, arc, s
     next_cell_id = max(int(e["cell_id"]) for _u, _v, e in edges) + 1
     next_node = max(predicted_graph.nodes) + 1
     split = False
+    # interior points are stored segment by segment, in order along each segment
+    bounds = np.r_[0, np.cumsum(np.bincount(pool_seg, minlength = len(edges)))]
     for s, ((u, v, e), (_a, _b, p, r)) in enumerate(zip(edges, segments)):
-        P, t = point_prob[pool_seg == s], arc[pool_seg == s]
-        # label of each point of p, from the nearest interior point along the segment
-        s_p = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis = 0), axis = 1))]
-        frac = s_p / max(s_p[-1], 1e-9)
-        point_labels = P[np.abs(frac[:, None] - t[None]).argmin(1)].argmax(1) if len(P) else np.full(len(p), seg_prob[s].argmax())
-        reversed_points = not np.array_equal(p, np.asarray(e["coordinate_array"], float))
+        P, t = point_prob[bounds[s]:bounds[s + 1]], arc[bounds[s]:bounds[s + 1]]
         runs = label_runs(P, spacing_mm, min_run_mm) if split_segments and len(P) else []
         if len(runs) <= 1:
             label = int(seg_prob[s].argmax())
+            # label of each point of p, from the nearest interior point along the segment, in the order of coordinate_array
+            s_p = arc_length(p)
+            point_labels = P[np.abs((s_p / max(s_p[-1], 1e-9))[:, None] - t[None]).argmin(1)].argmax(1) if len(P) else np.full(len(p), label)
+            if not np.array_equal(p, np.asarray(e["coordinate_array"], float)):
+                point_labels = point_labels[::-1].copy()
             predicted_graph[u][v].update(vessel_type = label, vessel_type_name = names[str(label)], vessel_type_probability = float(seg_prob[s, label]),
-                                         point_vessel_type = point_labels[::-1].copy() if reversed_points else point_labels)
+                                         point_vessel_type = point_labels)
             continue
         split = True
         pieces = cut_polyline(p, r, [(t[b - 1] + t[b]) / 2 for _a, b, _l in runs[:-1]])

@@ -19,6 +19,7 @@ from arterial.segmentation.utils import get_num_threads, get_usable_cores, MAX_N
 from arterial.io.load_and_save_operations import save_json, load_json
 from arterial.centerline_extraction.centerline_extractor import CenterlineExtractor
 from arterial.vessel_labelling.vessel_labeller import VesselLabeller
+from arterial.vessel_labelling.inference import check_model_version
 from arterial.feature_extraction.feature_extractor import FeatureExtractor
 from arterial.access_prediction.access_predictor import AccessPredictor
 from arterial.landmark_detection.landmark_detector import LandmarkDetector
@@ -154,9 +155,10 @@ class ArterialProcessor():
         self.num_threads = getattr(args, "num_threads", None)
         self.labelling_model = getattr(args, "labelling_model", "default")
         self.centerline_method = getattr(args, "centerline_method", "vmtk")
+        # fail before segmentation if the labelling model cannot label this mode or these centerlines
+        if not self.skip_vessel_labelling:
+            check_model_version(self.labelling_model, self.mode, self.centerline_method)
         if self.centerline_method == "skeleton":
-            if self.labelling_model != "default":
-                raise ValueError(f"labelling_model {self.labelling_model!r} was trained on VMTK centerlines only; skeleton centerlines need the default model.")
             if not (self.skip_centerline_extraction and self.skip_landmark_detection and self.skip_feature_extraction and self.skip_access_prediction):
                 print("Skeleton centerlines: centerline extraction, landmark detection, feature extraction and access prediction need VMTK centerlines and are skipped.")
             self.skip_centerline_extraction = self.skip_landmark_detection = self.skip_feature_extraction = self.skip_access_prediction = True
@@ -315,7 +317,6 @@ class ArterialProcessor():
         >>> case_dir/{self.mode}/segments_graph.png
         >>> case_dir/{self.mode}/segments_graph_pred.pickle
         >>> case_dir/{self.mode}/segments_graph_pred.png
-        >>> case_dir/{self.mode}/segments_array_pred.npy
 
         With centerline_method "skeleton", also case_dir/{self.mode}/skeleton_segments_array.npy.
 
