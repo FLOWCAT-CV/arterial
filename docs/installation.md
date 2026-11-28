@@ -142,3 +142,24 @@ Everything here is an Arterial model under CC BY-NC 4.0 except
 `NOTICE` files are downloaded alongside the checkpoint and must stay with it if you copy the weights
 to another machine or archive — the tar-and-copy recipe above preserves them. See
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## Resource limits on shared servers
+
+The CLI defaults to `--workers auto`, which uses at most two concurrent cases on
+one GPU and reduces concurrency using image size and CPU/GPU/RAM availability.
+Use `--workers 1` for sequential execution, `--num_threads 4` for a total four-thread
+budget, or `--memory_budget_gb 24` to restrict the RAM planning budget. It is not an
+OS hard limit. The default RAM budget uses 80% of effective available memory,
+including finite ancestor cgroup hard/soft limits; unavailable detection falls
+back to one worker with a warning.
+
+Automatic sizing is per invocation. Reserve separate budgets for independent jobs
+on multiple GPUs. A low systemd `MemoryHigh` can trigger prolonged reclaim and
+systemd-oomd kills; CPU thread limits do not prevent this. Inspect the system journal
+and cgroup `memory.events` to distinguish pressure kills, kernel OOM and unrelated
+signals. A SIGKILL alone does not establish the cause.
+
+CPU quotas require a delegated CPU controller; a systemd property alone does not
+prove that the limit is enforced. Check the job's `cpu.max` (cgroup v2).
+`--num_threads` controls the configured numerical thread budget, not an OS quota.
+Use CPU affinity or an enforced service/container quota when a hard CPU limit is needed.

@@ -8,6 +8,7 @@ arterial/models/
 *.pth.tmp
 *.pkl
 *.model
+local
 
 # Test fixtures (~300 MB of CTA volumes) stay local.
 *test_data/

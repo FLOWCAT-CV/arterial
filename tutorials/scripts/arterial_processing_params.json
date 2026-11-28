@@ -14,5 +14,9 @@
     "skip_landmark_detection": false,
     "cl_dice_nnunet": false,
     "no_slicing": false,
-    "set_threshold_099": false
+    "set_threshold_099": false,
+    "workers": "auto",
+    "num_threads": null,
+    "memory_budget_gb": null,
+    "landmark_refinement_source": "vmtk_network"
 }

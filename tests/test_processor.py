@@ -139,8 +139,12 @@ class TestMultipleCases(ArterialTestCase):
         patcher = mock.patch.object(processor_module.torch.cuda, "is_available", return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(processor_module, "get_available_ram_gb", return_value=1000)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def args(self, skip=SKIP_FLAGS, **kwargs):
+        kwargs.setdefault("workers", 1)
         return cli.build_parser().parse_args(["-cd"] + self.case_dirs + ["--" + flag for flag in skip] + sum(([f"--{k}", str(v)] for k, v in kwargs.items()), []))
 
     def single_case_args(self, case_dir, args):
@@ -159,6 +163,21 @@ class TestMultipleCases(ArterialTestCase):
         self.assertEqual(list(results), [self.case_dirs[1]])
         self.assertEqual(process.call_args[0][0].case_dir, self.case_dirs[1])
         self.assertEqual(process.call_args[0][0].num_threads, 4)
+
+    def test_old_records_mean_segmentation_refinement(self):
+        args = self.single_case_args(self.case_dirs[0], self.args())
+        settings = processor_module.get_run_settings(args)
+        settings.pop("landmark_refinement_source")
+        path = os.path.join(args.case_dir, "extracranial_vessels", "arterial_run.json")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as handle:
+            json.dump({"settings": settings}, handle)
+        self.assertFalse(processor_module.is_case_processed(args))
+        args.landmark_refinement_source = "segmentation"
+        self.assertTrue(processor_module.is_case_processed(args))
+        with open(path, "w") as handle:
+            json.dump({"settings": None}, handle)
+        self.assertFalse(processor_module.is_case_processed(args))
 
     def test_case_completed_with_other_settings_is_processed_again(self):
         self.write_run_record(self.case_dirs[0], self.args(resampling="scipy"))
@@ -251,8 +270,8 @@ class TestMultipleCases(ArterialTestCase):
         self.assertEqual(results[self.case_dirs[1]], {"total_time": 0})
         self.assertEqual(submitted[2:], [(False, self.case_dirs[0]), (False, self.case_dirs[1])])
 
-    def test_default_threads_are_capped_per_worker(self):
-        # 64 usable cores and 2 workers: each worker gets MAX_NUM_THREADS, not MAX_NUM_THREADS // 2
+    def test_default_thread_budget_is_shared_between_workers(self):
+        # The default total thread budget is divided between the workers.
         with mock.patch.object(processor_module, "get_max_workers", return_value=2), \
              mock.patch.object(processor_module, "get_num_threads", return_value=(processor_module.MAX_NUM_THREADS, 64, "default")), \
              mock.patch.object(processor_module, "ProcessPoolExecutor", side_effect=RuntimeError("stop before starting workers")), \
@@ -260,10 +279,21 @@ class TestMultipleCases(ArterialTestCase):
             os.environ.pop("OMP_NUM_THREADS", None)
             with self.assertRaises(RuntimeError):
                 processor_module.process_cases(self.args())
-            self.assertEqual(os.environ["OMP_NUM_THREADS"], str(processor_module.MAX_NUM_THREADS))
+            self.assertEqual(os.environ["OMP_NUM_THREADS"], str(processor_module.MAX_NUM_THREADS // 2))
+
+    def test_worker_count_cannot_exceed_total_thread_budget(self):
+        with mock.patch.object(processor_module, "get_max_workers", return_value=2), \
+             mock.patch.object(processor_module, "get_num_threads", return_value=(1, 64, "explicit")), \
+             mock.patch.object(processor_module, "process_single_case", return_value={"total_time": 0}) as run, \
+             mock.patch.object(processor_module, "ProcessPoolExecutor") as pool:
+            processor_module.process_cases(self.args(num_threads=1))
+        self.assertEqual(run.call_count, 2)
+        pool.assert_not_called()
+        self.assertTrue(all(call.args[0].num_threads == 1 for call in run.call_args_list))
 
     def test_workers_are_limited_by_cases_gpu_memory_and_ram(self):
-        self.assertEqual(processor_module.get_max_workers(4, 2), 2)
+        with mock.patch.object(processor_module, "get_available_ram_gb", return_value=1000):
+            self.assertEqual(processor_module.get_max_workers(4, 2), 2)
         self.assertEqual(processor_module.get_max_workers(1, 10), 1)
         with mock.patch.object(processor_module.torch.cuda, "is_available", return_value=True), \
              mock.patch.object(processor_module.torch.cuda, "mem_get_info", return_value=(2.5 * processor_module.GPU_MEMORY_PER_WORKER_GB * 1024 ** 3, 0)), \
@@ -272,7 +302,8 @@ class TestMultipleCases(ArterialTestCase):
         with mock.patch.object(processor_module, "get_available_ram_gb", return_value=2.5 * processor_module.RAM_PER_WORKER_GB):
             self.assertEqual(processor_module.get_max_workers(4, 10), 2)
         with mock.patch.object(processor_module, "get_available_ram_gb", return_value=1):
-            self.assertEqual(processor_module.get_max_workers(4, 10), 1)
+            with self.assertRaises(processor_module.InsufficientMemoryError):
+                processor_module.get_max_workers(4, 10)
 
 
 class TestFullPipelineExample(ArterialTestCase):

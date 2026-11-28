@@ -15,9 +15,10 @@ from arterial.centerline_extraction.utils import build_endpoints_json
 def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels", 
                                 return_mask=False, segmentation_array=None,
                                 use_segmentation_model=False, refine_with_segmentation=False,
-                                refinement_method='adaptive', refinement_radius_mm=20.0):
+                                refinement_method='adaptive', refinement_radius_mm=5.0,
+                                refinement_source='vmtk_network', network_files=None):
     """
-    Infer landmarks from a CTA volume.
+    Infers landmarks from a CTA volume.
 
     Parameters
     ----------
@@ -41,6 +42,11 @@ def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels
     refinement_radius_mm : float
         Maximum search radius for refinement in mm.
 
+    refinement_source : str
+        'vmtk_network' (default) or 'segmentation'. Networks fall back to the segmentation.
+    network_files : sequence of path-like, optional
+        Saved VMTK networks. Missing or invalid networks use segmentation refinement.
+
     Returns
     -------
     landmarks_ras_mm_dict : dict
@@ -49,6 +55,7 @@ def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels
         Dictionary containing the landmarks in Slicer format.
     predicted_mask_nib : nibabel.Nifti1Image or None
         Predicted mask. None if return_mask is False.
+
     """
     # Validate inputs
     if use_segmentation_model and segmentation_array is None:
@@ -94,6 +101,10 @@ def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels
     print("Postprocessing predictions...")
     landmarks_ras_mm, predicted_mask_array = postprocess_preds(pred, preprocessed_affine, return_mask)
     
+    del pred, preprocessed_volume, model
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
     # Define landmark labels based on mode
     if mode == "intracranial_vessels":
         landmarks_ras_mm = np.delete(landmarks_ras_mm, [2, 3], axis=0)
@@ -108,17 +119,20 @@ def infer_landmarks_from_array(cta_array, cta_affine, mode="extracranial_vessels
     landmarks_ras_mm_dict = {label: tuple(landmarks_ras_mm[i]) for i, label in enumerate(landmarks_labels) if label not in missing_labels}
     landmarks_labels = [label for label in landmarks_labels if label not in missing_labels]
 
-    # Refine landmarks using segmentation if requested
+    # Refine landmarks using the requested source
     if refine_with_segmentation:
-        print(f"Refining landmarks using segmentation (method={refinement_method}, radius={refinement_radius_mm}mm)...")
+        print(f"Refining landmarks using {refinement_source} (method={refinement_method}, radius={refinement_radius_mm}mm)...")
         landmarks_ras_mm_dict, refinement_stats = refine_landmarks_with_segmentation(
             landmarks_ras_mm_dict,
             segmentation_array,
             cta_affine,
             method=refinement_method,
-            search_radius_mm=refinement_radius_mm
+            search_radius_mm=refinement_radius_mm,
+            refinement_source=refinement_source, network_files=network_files
         )
         if refinement_stats:
+            for name, stats in refinement_stats["per_landmark"].items():
+                print(f"  {name}: {stats}")
             print(f"  Mean displacement: {refinement_stats.get('mean_displacement_mm', 0):.2f}mm")
 
     # Build Slicer-format JSON

@@ -1,6 +1,7 @@
 #    Copyright 2022-2026 Vall d'Hebron Research Institute (VHIR) and Universitat de Barcelona (UB), Barcelona, Spain.
 #    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import glob
 import os
 import numpy as np
 
@@ -17,7 +18,7 @@ class LandmarkDetector:
     2. CTA + Segmentation detection: Uses two-channel model for potentially better accuracy
     
     Additionally supports post-processing refinement that snaps landmarks to 
-    vessel centerline/bifurcations using the segmentation mask.
+    vessel centerline/bifurcations using VMTK networks with segmentation fallback.
     """
     
     def __init__(self,
@@ -78,13 +79,28 @@ class LandmarkDetector:
         self.predicted_mask_nifti = None
         self.predicted_mask_nifti_path = os.path.join(self.case_dir, self.mode, "landmarks_mask.nii.gz")
 
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.cta_nifti = None
+        self.cta_array = None
+        self.segmentation_nifti = None
+        self.segmentation_array = None
+        self.predicted_mask_nifti = None
+
     def detect_landmarks_on_cta(self, return_mask=False, save=True,
                                  use_segmentation_model=True,
                                  refine_with_segmentation=True,
                                  refinement_method='adaptive',
-                                 refinement_radius_mm=5.0):
+                                 refinement_radius_mm=5.0,
+                                 refinement_source='vmtk_network'):
         """
-        Detect landmarks on CTA and optionally save results.
+        Detects landmarks on CTA and optionally saves results.
 
         Parameters
         ----------
@@ -104,10 +120,14 @@ class LandmarkDetector:
         refinement_radius_mm : float
             Maximum search radius for refinement in mm. Default: 5.0.
 
+        refinement_source : str
+            'vmtk_network' (default) or 'segmentation'. Networks fall back to the segmentation.
+
         Returns
         -------
         landmarks_ras_mm_dict : dict
             Dictionary of landmark names to RAS coordinates.
+
         """
         if save:
             os.makedirs(os.path.join(self.case_dir, self.mode), exist_ok=True)
@@ -136,7 +156,7 @@ class LandmarkDetector:
             print("  Using 1-channel model (CTA only)")
         
         if refine_with_segmentation:
-            print(f"  Will refine with segmentation (method={refinement_method})")
+            print(f"  Will refine with {refinement_source} (method={refinement_method})")
 
         self.landmarks_ras_mm_dict, self.landmarks_slicer_json, self.predicted_mask_nifti = \
             infer_landmarks_from_array(
@@ -148,7 +168,9 @@ class LandmarkDetector:
                 use_segmentation_model=use_segmentation_model,
                 refine_with_segmentation=refine_with_segmentation,
                 refinement_method=refinement_method,
-                refinement_radius_mm=refinement_radius_mm
+                refinement_radius_mm=refinement_radius_mm,
+                refinement_source=refinement_source,
+                network_files=sorted(glob.glob(os.path.join(self.case_dir, self.mode, "networks", "network_*.vtk")))
             )
 
         # Save results
@@ -170,7 +192,7 @@ class LandmarkDetector:
         if not os.path.isfile(self.cta_nifti_path):
             raise FileNotFoundError(f"CTA nifti file not found in {self.cta_nifti_path}")
         self.cta_nifti = load_nifti(self.cta_nifti_path)
-        self.cta_array = self.cta_nifti.get_fdata()
+        self.cta_array = self.cta_nifti.get_fdata(dtype=np.float32, caching="unchanged")
         self.cta_affine = self.cta_nifti.affine
 
     def _load_segmentation_if_available(self):
@@ -184,17 +206,17 @@ class LandmarkDetector:
         
         print(f"Loading segmentation from {self.segmentation_nifti_path}")
         self.segmentation_nifti = load_nifti(self.segmentation_nifti_path)
-        self.segmentation_array = self.segmentation_nifti.get_fdata()
+        self.segmentation_array = np.asarray(self.segmentation_nifti.dataobj, dtype=np.uint8)
         return self.segmentation_array
 
     def _load_cta_nifti_from_nib(self, cta_nifti):
         self.cta_nifti = cta_nifti
-        self.cta_array = cta_nifti.get_fdata()
+        self.cta_array = cta_nifti.get_fdata(dtype=np.float32, caching="unchanged")
         self.cta_affine = cta_nifti.affine
         self.image_shape = self.cta_array.shape
     
     def _load_segmentation_nifti_from_nib(self, segmentation_nifti):
         self.segmentation_nifti = segmentation_nifti
-        self.segmentation_array = segmentation_nifti.get_fdata()
+        self.segmentation_array = np.asarray(segmentation_nifti.dataobj, dtype=np.uint8)
         self.segmentation_affine = segmentation_nifti.affine
         self.image_shape = self.segmentation_array.shape

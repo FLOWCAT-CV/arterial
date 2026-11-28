@@ -1,7 +1,7 @@
 #    Copyright 2022-2026 Vall d'Hebron Research Institute (VHIR) and Universitat de Barcelona (UB), Barcelona, Spain.
 #    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-from arterial.run.processor import ArterialProcessor
+from arterial.run.processor import process_single_case
 from arterial.io.dicom_and_nifti import convert_dicom_to_nifti_d2n
 import os, shutil
 import json
@@ -36,8 +36,12 @@ def load_args_from_params_json(params):
     args = argparse.Namespace(
         case_dir=case_dir,
         cta_nifti_path=params.get("cta_nifti_path") or os.path.join(case_dir, "cta.nii.gz"),
+        landmark_refinement_source=params.get("landmark_refinement_source", "vmtk_network"),
         mode=params.get("mode", "extracranial_vessels"),
         sampling_distance_mm=float(params.get("sampling_distance_mm", 2.0)),
+        workers=params.get("workers", "auto"),
+        num_threads=params.get("num_threads"),
+        memory_budget_gb=params.get("memory_budget_gb"),
         **{flag: bool(params.get(flag, False)) for flag in flags},
     )
     return args
@@ -142,8 +146,7 @@ def main(parameters_file_path):
         # Load params into args
         args = load_args_from_params_json(params)
 
-        processor = ArterialProcessor(args)
-        processor.perform_analysis()
+        process_single_case(args)
     
     except Exception as e:
         logger.error(f"Error processing case: {e}", exc_info=True)

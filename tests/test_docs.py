@@ -94,6 +94,6 @@ class TestOutputPathsMatchCode(unittest.TestCase):
             readme = handle.read()
         self.assertNotIn("_segmentation.nii.gz", readme)
         self.assertNotIn("landmarks/", readme)
-        for name in ["segmentation.nii.gz", "landmarks.json", "landmarks_slicer.json", "branch_model.vtk", "centerline_segments_array.npy",
+        for name in ["arterial_status.json", "segmentation.nii.gz", "landmarks.json", "landmarks_slicer.json", "branch_model.vtk", "centerline_segments_array.npy",
                      "segments_graph_pred.pickle", "local_graph.pickle"]:
             self.assertIn(name, readme)

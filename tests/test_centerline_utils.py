@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 import vtk
-from vtk.util.numpy_support import vtk_to_numpy
+from vtk.util.numpy_support import vtk_to_numpy, numpy_to_vtk
 
 from arterial.centerline_extraction import utils as cl_utils
 from arterial.centerline_extraction.preprocessing import utils as pre_utils
@@ -32,6 +32,7 @@ class TestIslands(unittest.TestCase):
         affine = np.diag([0.43, 0.43, 0.4, 1.0])  # reference voxel size, so the threshold applies unchanged
         islands = pre_utils.split_segmentation(volume, affine, minimum_island_voxel_size=10)
         self.assertEqual([int(i.sum()) for i in islands], [125, 27])
+        self.assertTrue(all(i.dtype == np.uint8 for i in islands))
         self.assertEqual(set(np.unique(islands[0]).tolist()), {0.0, 1.0})
         self.assertFalse(np.any(np.logical_and(islands[0], islands[1])))
 
@@ -55,6 +56,17 @@ class TestVolumeSanityCheck(unittest.TestCase):
 
 class TestVtkImage(unittest.TestCase):
 
+    def test_binary_surface_matches_double_precision_input(self):
+        i, j, k = np.indices((20, 24, 28))
+        volume = (((i - 10) / 6) ** 2 + ((j - 12) / 8) ** 2 + ((k - 14) / 10) ** 2 < 1).astype(np.uint8)
+        image = pre_utils.numpy_array_to_vtk_image_data(volume)
+        reference = vtk.vtkImageData()
+        reference.SetDimensions(image.GetDimensions())
+        reference.GetPointData().SetScalars(numpy_to_vtk(volume.astype(np.float64).ravel(), deep=1, array_type=vtk.VTK_DOUBLE))
+        surfaces = [pre_utils.extract_surface(data) for data in [reference, image]]
+        np.testing.assert_array_equal(vtk_to_numpy(surfaces[0].GetPoints().GetData()), vtk_to_numpy(surfaces[1].GetPoints().GetData()))
+        np.testing.assert_array_equal(vtk_to_numpy(surfaces[0].GetPolys().GetData()), vtk_to_numpy(surfaces[1].GetPolys().GetData()))
+
     def test_values_survive_for_any_dtype_and_memory_order(self):
         for dtype in [np.uint8, np.int32, np.float32, np.float64]:
             with self.subTest(dtype=dtype.__name__):
@@ -64,7 +76,10 @@ class TestVtkImage(unittest.TestCase):
                 self.assertAlmostEqual(vtk_to_numpy(image.GetPointData().GetScalars()).sum(), 8.0)
         fortran = np.asfortranarray(np.arange(24, dtype=float).reshape(2, 3, 4))
         image = pre_utils.numpy_array_to_vtk_image_data(fortran)
-        np.testing.assert_array_equal(vtk_to_numpy(image.GetPointData().GetScalars()), fortran.ravel(order="C"))
+        expected = fortran.ravel(order="C").copy()
+        fortran[:] = -1
+        np.testing.assert_array_equal(vtk_to_numpy(image.GetPointData().GetScalars()), expected)
+        self.assertEqual(image.GetScalarType(), vtk.VTK_FLOAT)
 
 
 class TestEndpointsJson(unittest.TestCase):

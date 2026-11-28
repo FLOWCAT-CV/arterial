@@ -62,6 +62,15 @@ class TestVesselSegmenterThreads(ArterialTestCase):
         finally:
             torch.set_num_threads(previous)
 
+    def test_segmentation_restores_threads_after_failure(self):
+        segmenter = VesselSegmenter(self.case_dir, fast_segmentation=True, num_threads=1)
+        segmenter.cta_array, segmenter.cta_affine = np.zeros((4, 4, 4)), np.eye(4)
+        previous = torch.get_num_threads()
+        with mock.patch("arterial.segmentation.segmenter.perform_single_inference_nnunet", side_effect=RuntimeError("inference failed")):
+            with self.assertRaises(RuntimeError):
+                segmenter.segment_vessels_from_cta(save=False)
+        self.assertEqual(torch.get_num_threads(), previous)
+
 
 class TestVesselSegmenterInference(ArterialTestCase):
     """nnU-Net inference on the fixture CTA. One test per mode."""

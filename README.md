@@ -355,6 +355,7 @@ case_dir/
     │   # segmentation
     ├── segmentation.nii.gz                  # binary vessel mask on the CTA grid
     ├── segmentation_probabilities.nii.gz    # only with return_probabilities
+    ├── arterial_status.json                 # last attempt state, stage, timestamps and failure details
     ├── arterial_run.json                    # command line only, once all stages wrote their outputs: stage times and settings
     │   # centerline extraction
     ├── segmentation.vtk / segmentation.stl  # vessel surface mesh
@@ -412,14 +413,53 @@ The vessel geometry export (`tutorials/scripts/export_vessel_geometry.py`) adds 
 | `-svl`, `--skip_vessel_labelling`      | Skip vessel labelling                                                    |
 | `-sfe`, `--skip_feature_extraction`    | Skip feature extraction                                                  |
 | `-sap`, `--skip_access_prediction`     | Skip access prediction                                                   |
+| `--landmark_refinement_source` | Landmark refinement: `vmtk_network` (default), or `segmentation` |
 | `-sld`, `--skip_landmark_detection`    | Skip landmark detection                                                  |
 | `-sc`, `--skip_clipping`               | No effect; accepted for backwards compatibility                          |
 | `-clnn`, `--cl_dice_nnunet`            | Use the nnU-Net trained with centerline Dice instead of the vanilla one  |
 | `-ns`, `--no_slicing`                  | Segment the whole volume without the head/neck split (intracranial mode) |
 | `-s99`, `--set_threshold_099`          | Binarise the segmentation at probability 0.99                            |
 | `-rs`, `--resampling`                  | nnU-Net resampling: `torch` (GPU, default) or `scipy` (CPU, as in the model plans) |
-| `-nt`, `--num_threads`                 | CPU threads (default: `ARTERIAL_NUM_THREADS`, else usable cores up to 8)  |
-| `-w`, `--workers`                      | Cases processed in parallel on one GPU when several are given (default: 1) |
+| `-nt`, `--num_threads`                 | Total CPU thread budget shared between workers (default: `ARTERIAL_NUM_THREADS`, else usable cores up to 8)  |
+| `-w`, `--workers`                      | Maximum cases in parallel on one GPU: positive integer or `auto` (default, at most 2; reduced to fit resources) |
+| `--memory_budget_gb`                   | RAM planning budget in GiB; default is 80% of effective available RAM, including cgroup limits |
+
+---
+
+## Memory and batch tuning
+
+Start with the automatic settings: `arterial -cd case_1 case_2`. The runner reads
+image headers and effective CPU/RAM limits, prints its estimate and budget, and
+selects at most two workers on the current GPU. An explicit `--workers N` is an
+upper bound: it is reduced if the memory budget cannot support it. The default
+thread budget is at most eight cores total, divided between workers. The GPU
+admission allowance selects one worker on a 24 GiB GPU for full-pipeline workloads.
+
+For a shared server, `arterial -cd case_1 case_2 --memory_budget_gb 24 --num_threads 4`
+reserves a smaller planning budget. Use `--workers 1` to process cases sequentially.
+These options do not set OS hard limits. RAM means host memory; VRAM is GPU memory.
+Reducing CPU threads does not proportionally reduce full-volume allocations.
+Separate jobs must share the available RAM explicitly; auto-selection coordinates
+only the cases in one invocation, not independent jobs on other GPUs.
+
+The default RAM budget leaves 20% of available memory for other work and respects
+finite cgroup ancestor limits. If one estimated case cannot fit, the runner explains
+which budget is too small before starting inference. Estimates are conservative,
+not a guarantee against unrelated workloads consuming RAM later. Avoid placing a
+soft memory threshold below the workload's working set: sustained reclaim pressure
+can cause systemd-oomd to kill a job even before its hard limit is reached.
+
+`arterial_status.json` records the last attempt's state (`running`, `complete`,
+`failed`, or `interrupted`), stage, timestamps and error. A leftover `running` status
+does not prove the process is alive after a reboot or whole-job kill. Only
+`arterial_run.json`, with matching settings and expected outputs, marks completion.
+Batch failures remain failures; missing anatomical paths are not filled in.
+
+Standalone stage classes retain loaded arrays for interactive use. Call
+`stage.release_memory()` to drop their large buffers; inputs can be loaded again
+from disk. Full-pipeline `perform_analysis()` releases buffers after their last use,
+including on failure. Python callers can use `perform_analysis(release_data=False)`
+to retain them. See the [memory benchmark report](docs/reports/memory_stability.md).
 
 ---
 

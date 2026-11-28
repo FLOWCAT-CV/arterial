@@ -2,6 +2,7 @@
 #    SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import os
+import numpy as np
 
 from arterial.centerline_extraction.utils import volume_sanity_check
 from arterial.centerline_extraction.preprocessing.preprocessing import preprocess_segmentation_for_centerline_extraction
@@ -87,6 +88,30 @@ class CenterlineExtractor():
 
         # For intracranial vessel analysis
         self.individual_centerlines_dir_path = os.path.join(self.case_dir, self.mode, "individual_centerlines")
+        self.individual_centerlines_list = []
+
+    def release_memory(self):
+        """
+        Releases references to loaded volumes and large intermediate results.
+
+        Keeps paths, configuration and small result summaries. Files and externally held
+        arrays are unchanged; later stage calls reload their required inputs from disk.
+
+        """
+        self.segmentation_nifti = None
+        self.segmentation_array = None
+        self.segmentation_model = None
+        self.branch_model = None
+        self.clipped_model = None
+        self.centerline_segments_array = None
+        self.segmentation_model_list = []
+        self.endpoints_list = []
+        self.centerline_model_list = []
+        self.network_list = []
+        self.voronoi_diagrams_list = []
+        self.endpoints_json_list = []
+        self.branch_model_list = []
+        self.clipped_model_list = []
         self.individual_centerlines_list = []
 
     def perform_preprocessing(self, volume_check=True, save=True, apply_bottom_cutting_to_first_model=False, bottom_height_mm=5.0):
@@ -190,7 +215,7 @@ class CenterlineExtractor():
                 print(f"Saving centerline model {idx} to {os.path.join(self.centerlines_dir_path, f'centerlines_{idx}.vtk')}")
                 save_vtkpolydata(centerline_model, os.path.join(self.centerlines_dir_path, f"centerlines_{idx}.vtk"))
                 print(f"Saving network model {idx} to {os.path.join(self.networks_dir_path, f'network_{idx}.vtk')}")
-                save_vtkpolydata(self.network_list[idx], os.path.join(self.networks_dir_path, f"network_{idx}.vtk"))
+                save_vtkpolydata(self.network_list[idx], os.path.join(self.networks_dir_path, f"network_{idx}.vtk"), binary=True)
                 print(f"Saving endpoints model {idx} to {os.path.join(self.endpoints_dir_path, f'endpoints_{idx}.json')}")
                 save_json(self.endpoints_json_list[idx], os.path.join(self.endpoints_dir_path, f"endpoints_{idx}.json"))
         
@@ -358,13 +383,13 @@ class CenterlineExtractor():
             raise FileNotFoundError(f"Segmentation nifti file not found: {self.segmentation_nifti_path}. \nPlease run segmentation first.")
 
         self.segmentation_nifti = load_nifti(self.segmentation_nifti_path)
-        self.segmentation_array = self.segmentation_nifti.get_fdata()
+        self.segmentation_array = np.asarray(self.segmentation_nifti.dataobj, dtype=np.uint8)
         self.segmentation_affine = self.segmentation_nifti.affine
         self.image_shape = self.segmentation_array.shape
 
     def _load_segmentation_nifti_from_nib(self, segmentation_nifti):
         self.segmentation_nifti = segmentation_nifti
-        self.segmentation_array = segmentation_nifti.get_fdata()
+        self.segmentation_array = np.asarray(segmentation_nifti.dataobj, dtype=np.uint8)
         self.segmentation_affine = segmentation_nifti.affine
         self.image_shape = self.segmentation_array.shape
 
