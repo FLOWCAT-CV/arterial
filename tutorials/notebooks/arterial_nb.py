@@ -180,6 +180,13 @@ def polydata_lines(polydata):
 
 ELEV, AZIM = 10, 120   # default view: looking at the patient from the front, S up
 
+# One colour per vessel type of the labellers; right and left sides share a hue (dark right, light left)
+_tab20 = plt.get_cmap("tab20").colors
+VESSEL_COLORS = {"other": (0.82, 0.82, 0.82), "AA": _tab20[0], "BT": _tab20[1], "RCCA": _tab20[2], "LCCA": _tab20[3], "RSA": _tab20[4], "LSA": _tab20[5],
+                 "RVA": _tab20[6], "LVA": _tab20[7], "RICA": _tab20[8], "LICA": _tab20[9], "RECA": _tab20[10], "LECA": _tab20[11], "BA": _tab20[14],
+                 "RPCA": _tab20[12], "LPCA": _tab20[13], "RMCA": _tab20[16], "LMCA": _tab20[17], "RPcom": _tab20[18], "LPcom": _tab20[19],
+                 "Acom": (0.75, 0.0, 0.75), "ACA": (0.1, 0.1, 0.1)}
+
 
 def finish_3d(ax, elev=ELEV, azim=AZIM, title=None):
     """
