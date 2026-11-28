@@ -48,7 +48,8 @@ class FeatureExtractor():
             Path to the original CTA nifti file. If not provided, the CTA should be in nifti format, the
             name convention used should be case_dir/cta.nii.gz it should be located in the self.case_dir directory.
         centerline_segments_array_path : string or path-like object, optional
-            Path to centerline segments array. If None, it will be set to case_dir/{mode}_centerline_segments_array.npy. 
+            Path to centerline segments array. If None, it will be set to case_dir/{mode}/segments_array_pred.npy (written by
+            vessel labelling, one row per predicted segment), or case_dir/{mode}/centerline_segments_array.npy if that does not exist.
             The default is None.
         branch_model_path : string or path-like object, optional
             Path to the trained model for branch prediction. If None, it will be set to case_dir/{mode}_branch_model.vtk. The default is None.
@@ -67,7 +68,10 @@ class FeatureExtractor():
         else:
             self.cta_nifti_path = cta_nifti_path
         if centerline_segments_array_path is None:
-            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "centerline_segments_array.npy")
+            # segments array of the predicted graph (vessel labelling), which has the rows of split segments
+            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "segments_array_pred.npy")
+            if not os.path.isfile(self.centerline_segments_array_path):
+                self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "centerline_segments_array.npy")
         else:
             self.centerline_segments_array_path = centerline_segments_array_path
         if branch_model_path is None:

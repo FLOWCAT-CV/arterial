@@ -13,6 +13,8 @@ from vtk.util.numpy_support import vtk_to_numpy
 
 from scipy.interpolate import interp1d, splprep, splev
 
+from arterial.vessel_labelling.unified.graph import EXTRACRANIAL_CLASSES, to_extracranial
+
 
 def gen_color(cmap, n):
     """
@@ -40,7 +42,8 @@ def gen_color(cmap, n):
 
 def get_predicted_vessels_dict(segments_graph_pred):
     """
-    Builds cell_id to vessel type and vessel type name dictionaries.
+    Builds cell_id to vessel type and vessel type name dictionaries, in the 14 extracranial classes of
+    feature extraction and access prediction: intracranial classes of the unified labeller become "other".
     
     Parameters
     ----------
@@ -61,8 +64,11 @@ def get_predicted_vessels_dict(segments_graph_pred):
     predicted_vessel_types, predicted_vessel_type_names = {}, {}
     # Build dicts from graph edges and their cell_ids, vessel types and vessel type names
     for src, dst in segments_graph_pred.edges:
-        predicted_vessel_types[segments_graph_pred[src][dst]["cell_id"]] = segments_graph_pred[src][dst]["vessel_type"]
-        predicted_vessel_type_names[segments_graph_pred[src][dst]["cell_id"]] = segments_graph_pred[src][dst]["vessel_type_name"]
+        edge = segments_graph_pred[src][dst]
+        vessel_type, vessel_type_name = edge["vessel_type"], edge["vessel_type_name"]
+        if vessel_type_name not in EXTRACRANIAL_CLASSES:
+            vessel_type, vessel_type_name = to_extracranial(vessel_type_name)
+        predicted_vessel_types[edge["cell_id"]], predicted_vessel_type_names[edge["cell_id"]] = vessel_type, vessel_type_name
 
     return predicted_vessel_types, predicted_vessel_type_names
 
