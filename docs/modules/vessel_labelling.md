@@ -50,7 +50,7 @@ Performance and the training data are described in the [report](../reports/vesse
 
 | `model_version` | Classes | Model | Use |
 |-----------------|---------|-------|-----|
-| `"default"` (alias `"unified_point"`) | 22, intra- and extracranial | Unified labeller (`DensePointTwoLevel`) | Default, both modes, VMTK or skeleton centerlines |
+| `"default"` | 22, intra- and extracranial | Unified labeller (`DensePointTwoLevel`) | Default, both modes, VMTK or skeleton centerlines |
 | `"resgat"` | 14, extracranial | ResGAT ([report](../reports/vessel_labelling_resgat.md)) | Default until weights v3; extracranial mode, VMTK centerlines |
 | `"legacy"` | 14, extracranial | Original GATv2 | Reproducing results before weights v2; extracranial mode, VMTK centerlines |
 
@@ -91,7 +91,7 @@ Circle of Willis are `other`. In extracranial mode most intracranial segments ar
 (centerline postprocessing), so the labels are mostly the 14 extracranial ones.
 
 Feature extraction and access prediction use the 14 extracranial classes: intracranial classes count as `other` there
-(`arterial.vessel_labelling.unified.graph.to_extracranial`).
+(`arterial.vessel_labelling.unified.classes.to_extracranial`).
 
 ---
 
@@ -244,8 +244,8 @@ prediction need the VMTK centerlines. The ResGAT and legacy models label VMTK ce
 Every edge of the predicted graph has `point_vessel_type`, the label of each of its `coordinate_array` points. With
 `split_segments=True` (default), a segment whose points change label over runs of at least 6 mm is split at the
 midpoint between the runs: its first piece keeps the `cell_id`, the others get new ones, all keep the original as
-`parent_cell_id`, and the new nodes have `pos` and `radius`. `segments_array_pred.npy` has one row per `cell_id` of the
-predicted graph, so feature extraction follows the split segments.
+`parent_cell_id`, and the new nodes have `pos` and `radius`. Feature extraction takes the segment coordinates from the
+predicted graph by `cell_id`, so it follows the split segments.
 
 ```python
 from arterial.vessel_labelling.vessel_labeller import VesselLabeller
@@ -326,10 +326,7 @@ labeller.predict_vessel_types(ensemble=True, save=True)
 │  • default: probability,    │
 │    point labels, split      │
 │    segments                 │
-└──────────────┬──────────────┘
-               ▼
-       segments_array_pred.npy
-       (one row per cell_id)
+└─────────────────────────────┘
 ```
 
 ---
@@ -345,8 +342,7 @@ labeller.predict_vessel_types(ensemble=True, save=True)
 ├── segments_graph.pickle           # Input graph (NetworkX)
 ├── segments_graph.png              # Input graph visualization
 ├── segments_graph_pred.pickle      # Output graph with predictions
-├── segments_graph_pred.png         # Predicted graph visualization
-└── segments_array_pred.npy         # Segments array of the predicted graph (read by feature extraction)
+└── segments_graph_pred.png         # Predicted graph visualization
 ```
 
 ### Graph Structure
@@ -425,7 +421,7 @@ the field of view starts. All other features are normalised with the statistics 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `ensemble` | bool | `True` | Use the 5-model ensemble (recommended) |
-| `save` | bool | `True` | Save predicted graph, visualization and `segments_array_pred.npy` |
+| `save` | bool | `True` | Save predicted graph and visualization |
 | `model_version` | str | `"default"` | `"default"` (unified labeller), `"resgat"` or `"legacy"` (see [Model Versions](#model-versions)) |
 | `split_segments` | bool | `True` | Default model: split segments where the point labels change |
 
@@ -442,7 +438,6 @@ Main orchestrator class `VesselLabeller` for vessel labelling.
 | `build_segments_graph()` | Construct graph from centerline segments |
 | `extract_skeleton_segments_array()` | Skeleton centerlines from the segmentation |
 | `predict_vessel_types()` | Run GNN inference |
-| `segments_array_pred()` | Segments array of the predicted graph |
 | `segments_graph_sanity_check()` | Validate graph has minimum edges |
 | `make_segments_graph_plot()` | Generate input graph visualization |
 | `make_segments_graph_pred_plot()` | Generate predicted graph visualization |
@@ -452,6 +447,7 @@ Main orchestrator class `VesselLabeller` for vessel labelling.
 | Function | Description |
 |----------|-------------|
 | `perform_inference()` | Inference dispatcher (`MODEL_DIRS`) |
+| `check_model_version()` | Checks that a version can label the mode and centerlines |
 | `predict_extracranial_vessel_types()` | ResGAT / legacy, single model |
 | `predict_extracranial_vessel_types_ensemble()` | ResGAT / legacy, 5-fold ensemble |
 
@@ -460,7 +456,7 @@ Main orchestrator class `VesselLabeller` for vessel labelling.
 | Function | Description |
 |----------|-------------|
 | `graph.build_segment_graph()`, `graph.build_dense_graph()`, `graph.to_data()` | Unified labeller inputs |
-| `graph.to_extracranial()` | Map a class to the 14 extracranial classes |
+| `classes.to_extracranial()` | Map a class to the 14 extracranial classes |
 | `skeleton.skeleton_segments()`, `skeleton.skeleton_segments_array()` | Skeleton centerlines |
 | `inference.predict_unified_vessel_types()` | Unified labeller inference |
 | `inference.label_segments_graph()` | Writes labels into the graph and splits segments |
