@@ -74,6 +74,13 @@ def build_parser():
         help="Accepted for backwards compatibility; surface model clipping is not part of the pipeline and this flag has no effect.")
     parser.add_argument("-svl", "--skip_vessel_labelling", action="store_true",
         help="Boolean argument to determine if vessel labelling should be skipped or not. Not required, default = False.")
+    parser.add_argument("-lm", "--labelling_model", type=str, required=False, default="default", choices=["default", "resgat", "legacy"],
+        help="Vessel labelling model: default (unified labeller, 22 intra- and extracranial vessel types), resgat (ResGAT, 14 extracranial "
+        "types, the default until v3) or legacy (original GATv2, 14 extracranial types). Not required, default = default.")
+    parser.add_argument("-cm", "--centerline_method", type=str, required=False, default="vmtk", choices=["vmtk", "skeleton"],
+        help="Centerlines for vessel labelling: vmtk (centerline extraction stage) or skeleton (skeletonization of the segmentation; keeps "
+        "loops such as the Circle of Willis). With skeleton, only segmentation and vessel labelling run, with the default labelling model. "
+        "Not required, default = vmtk.")
     parser.add_argument("-sfe", "--skip_feature_extraction", action="store_true",
         help="Boolean argument to determine if feature extraction should be skipped or not. Not required, default = False.")
     parser.add_argument("-sap", "--skip_access_prediction", action="store_true",

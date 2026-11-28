@@ -114,6 +114,11 @@ class ArterialProcessor():
                 If True, it it will skip feature extraction. False by default.
             - landmark_refinement_source : string, default = "vmtk_network"
                 Landmark refinement source: "vmtk_network" or "segmentation".
+            - labelling_model : string, default = "default"
+                Vessel labelling model version: "default" (unified labeller), "resgat" or "legacy".
+            - centerline_method : string, default = "vmtk"
+                Centerlines for vessel labelling: "vmtk" or "skeleton". With "skeleton", centerline extraction,
+                landmark detection, feature extraction and access prediction are skipped (they need VMTK centerlines).
             - resampling : string, default = "torch"
                 Resampling used by nnunet in the segmentation: "scipy" (CPU) or "torch" (GPU).
             - num_threads : int, default = None
@@ -147,6 +152,14 @@ class ArterialProcessor():
         self.set_threshold_099 = getattr(args, "set_threshold_099", False)
         self.resampling = getattr(args, "resampling", "torch")
         self.num_threads = getattr(args, "num_threads", None)
+        self.labelling_model = getattr(args, "labelling_model", "default")
+        self.centerline_method = getattr(args, "centerline_method", "vmtk")
+        if self.centerline_method == "skeleton":
+            if self.labelling_model != "default":
+                raise ValueError(f"labelling_model {self.labelling_model!r} was trained on VMTK centerlines only; skeleton centerlines need the default model.")
+            if not (self.skip_centerline_extraction and self.skip_landmark_detection and self.skip_feature_extraction and self.skip_access_prediction):
+                print("Skeleton centerlines: centerline extraction, landmark detection, feature extraction and access prediction need VMTK centerlines and are skipped.")
+            self.skip_centerline_extraction = self.skip_landmark_detection = self.skip_feature_extraction = self.skip_access_prediction = True
 
         # Initialize module classes
         self.vessel_segmenter = VesselSegmenter(self.case_dir,
@@ -163,7 +176,8 @@ class ArterialProcessor():
                                                         None, 
                                                         self.fast_segmentation)
         self.vessel_labeller = VesselLabeller(self.case_dir,
-                                              self.mode)
+                                              self.mode,
+                                              centerline_method=self.centerline_method)
         self.landmark_detector = LandmarkDetector(self.case_dir,
                                                 self.mode,
                                                 self.cta_nifti_path)
@@ -301,6 +315,9 @@ class ArterialProcessor():
         >>> case_dir/{self.mode}/segments_graph.png
         >>> case_dir/{self.mode}/segments_graph_pred.pickle
         >>> case_dir/{self.mode}/segments_graph_pred.png
+        >>> case_dir/{self.mode}/segments_array_pred.npy
+
+        With centerline_method "skeleton", also case_dir/{self.mode}/skeleton_segments_array.npy.
 
         Parmeters
         ---------
@@ -314,7 +331,7 @@ class ArterialProcessor():
             # Makes and featurizes simple graph
             self.vessel_labeller.build_segments_graph()
             # Performs inference over simple graph for vessel labelling
-            self.vessel_labeller.predict_vessel_types()
+            self.vessel_labeller.predict_vessel_types(model_version=self.labelling_model)
             print("done \n")
         else:
             print("Skipping vessel labelling \n")
@@ -479,6 +496,8 @@ def get_run_settings(args):
         "set_threshold_099": getattr(args, "set_threshold_099", False),
         "resampling": getattr(args, "resampling", "torch"),
         "sampling_distance_mm": float(getattr(args, "sampling_distance_mm", 2)),
+        "labelling_model": getattr(args, "labelling_model", "default"),
+        "centerline_method": getattr(args, "centerline_method", "vmtk"),
         "cta_nifti_path": os.path.realpath(getattr(args, "cta_nifti_path", None) or os.path.join(args.case_dir, "cta.nii.gz")),
     })
     return settings
