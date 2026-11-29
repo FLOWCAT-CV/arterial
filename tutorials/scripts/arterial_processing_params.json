@@ -18,5 +18,7 @@
     "workers": "auto",
     "num_threads": null,
     "memory_budget_gb": null,
-    "landmark_refinement_source": "vmtk_network"
+    "landmark_refinement_source": "vmtk_network",
+    "labelling_model": "point",
+    "centerline_method": "vmtk"
 }
