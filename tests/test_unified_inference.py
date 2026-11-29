@@ -17,7 +17,7 @@ from arterial.vessel_labelling.models import ResGAT, DensePointTwoLevel
 from arterial.vessel_labelling.unified.graph import UNIFIED_CLASSES, FEATURE_NAMES, segments_from_nx_graph
 from arterial.vessel_labelling.unified.split import label_runs, cut_polyline
 from arterial.vessel_labelling.unified.inference import label_segments_graph
-from arterial.vessel_labelling.inference import perform_inference
+from arterial.vessel_labelling.inference import perform_inference, check_model_version
 from arterial.vessel_labelling.vessel_labeller import VesselLabeller
 from arterial.io.load_and_save_operations import save_numpy
 from test_unified_graph import tube_mask
@@ -173,15 +173,19 @@ class TestUnifiedLabeller(ArterialTestCase):
         points = np.concatenate(labeller.centerline_segments_array[:, 0])
         self.assertGreaterEqual(points.min(), -1.0)
         with self.assertRaises(ValueError):
-            labeller.predict_vessel_types(model_version="resgat")
+            labeller.predict_vessel_types(model_version="segment")
         labeller.predict_vessel_types()
         self.assertGreaterEqual(len(labeller.segments_graph_pred.edges), 3)
 
     def test_extracranial_models_do_not_label_intracranial_vessels(self):
         with self.assertRaises(NotImplementedError):
-            perform_inference(straight_graph(), "intracranial_vessels", model_version="resgat")
+            perform_inference(straight_graph(), "intracranial_vessels", model_version="segment")
         with self.assertRaises(ValueError):
             perform_inference(straight_graph(), model_version="unified_point")
+
+    def test_earlier_model_names_are_accepted(self):
+        self.assertEqual([check_model_version(v) for v in ("default", "resgat", "point", "segment", "legacy")],
+                         ["point", "segment", "point", "segment", "legacy"])
 
 
 class TestProcessorOptions(unittest.TestCase):
@@ -197,12 +201,15 @@ class TestProcessorOptions(unittest.TestCase):
         self.assertTrue(processor.skip_feature_extraction and processor.skip_access_prediction)
         self.assertFalse(processor.skip_segmentation or processor.skip_vessel_labelling)
         with self.assertRaises(ValueError):
-            ArterialProcessor(self.args(centerline_method="skeleton", labelling_model="resgat"))
+            ArterialProcessor(self.args(centerline_method="skeleton", labelling_model="segment"))
 
     def test_labelling_settings_are_recorded(self):
         from arterial.run.processor import get_run_settings
         settings = get_run_settings(self.args(labelling_model="legacy"))
         self.assertEqual((settings["labelling_model"], settings["centerline_method"]), ("legacy", "vmtk"))
+        # an earlier name records the same setting, so resuming does not re-run labelling
+        self.assertEqual(get_run_settings(self.args(labelling_model="resgat"))["labelling_model"], "segment")
+        self.assertEqual(get_run_settings(self.args())["labelling_model"], "point")
 
 
 if __name__ == "__main__":

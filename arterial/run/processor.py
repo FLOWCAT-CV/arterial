@@ -19,7 +19,7 @@ from arterial.segmentation.utils import get_num_threads, get_usable_cores, MAX_N
 from arterial.io.load_and_save_operations import save_json, load_json
 from arterial.centerline_extraction.centerline_extractor import CenterlineExtractor
 from arterial.vessel_labelling.vessel_labeller import VesselLabeller
-from arterial.vessel_labelling.inference import check_model_version
+from arterial.vessel_labelling.inference import check_model_version, MODEL_ALIASES
 from arterial.feature_extraction.feature_extractor import FeatureExtractor
 from arterial.access_prediction.access_predictor import AccessPredictor
 from arterial.landmark_detection.landmark_detector import LandmarkDetector
@@ -115,8 +115,8 @@ class ArterialProcessor():
                 If True, it it will skip feature extraction. False by default.
             - landmark_refinement_source : string, default = "vmtk_network"
                 Landmark refinement source: "vmtk_network" or "segmentation".
-            - labelling_model : string, default = "default"
-                Vessel labelling model version: "default" (unified labeller), "resgat" or "legacy".
+            - labelling_model : string, default = "point"
+                Vessel labelling model version: "point" (unified labeller), "segment" (ResGAT) or "legacy".
             - centerline_method : string, default = "vmtk"
                 Centerlines for vessel labelling: "vmtk" or "skeleton". With "skeleton", centerline extraction,
                 landmark detection, feature extraction and access prediction are skipped (they need VMTK centerlines).
@@ -153,7 +153,8 @@ class ArterialProcessor():
         self.set_threshold_099 = getattr(args, "set_threshold_099", False)
         self.resampling = getattr(args, "resampling", "torch")
         self.num_threads = getattr(args, "num_threads", None)
-        self.labelling_model = getattr(args, "labelling_model", "default")
+        labelling_model = getattr(args, "labelling_model", "point")
+        self.labelling_model = MODEL_ALIASES.get(labelling_model, labelling_model)
         self.centerline_method = getattr(args, "centerline_method", "vmtk")
         # fail before segmentation if the labelling model cannot label this mode or these centerlines
         if not self.skip_vessel_labelling:
@@ -497,7 +498,7 @@ def get_run_settings(args):
         "set_threshold_099": getattr(args, "set_threshold_099", False),
         "resampling": getattr(args, "resampling", "torch"),
         "sampling_distance_mm": float(getattr(args, "sampling_distance_mm", 2)),
-        "labelling_model": getattr(args, "labelling_model", "default"),
+        "labelling_model": MODEL_ALIASES.get(getattr(args, "labelling_model", "point"), getattr(args, "labelling_model", "point")),
         "centerline_method": getattr(args, "centerline_method", "vmtk"),
         "cta_nifti_path": os.path.realpath(getattr(args, "cta_nifti_path", None) or os.path.join(args.case_dir, "cta.nii.gz")),
     })

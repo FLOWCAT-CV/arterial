@@ -139,7 +139,7 @@ class VesselLabeller():
             print(f"Saving skeleton segments array to {self.centerline_segments_array_path}")
             save_numpy(self.centerline_segments_array, self.centerline_segments_array_path)
 
-    def predict_vessel_types(self, ensemble=True, save=True, model_version="default", split_segments=True):
+    def predict_vessel_types(self, ensemble=True, save=True, model_version="point", split_segments=True):
         """
         This method calls perform_inference to label the segments graph generated in preprocessing,
         with one trained model or an ensemble of models.
@@ -151,8 +151,9 @@ class VesselLabeller():
         save : bool, optional  
             Whether to save the predicted graph. The default is True.
         model_version : string, optional
-            Model version: "default" (unified labeller, 22 intra- and extracranial classes), "resgat"
-            (ResGAT, 14 extracranial classes, the default until v3) or "legacy" (original GATv2). The default is "default".
+            Model version: "point" (unified labeller, 22 intra- and extracranial classes, labels segments and
+            centerline points), "segment" (ResGAT, 14 extracranial classes, the default until v3) or "legacy"
+            (original GATv2). "default" and "resgat" are accepted for "point" and "segment". The default is "point".
         split_segments : bool, optional
             Unified labeller only: split segments where the label of their points changes. The default is True.
 
@@ -168,7 +169,7 @@ class VesselLabeller():
 
         # Perform sanity check on the segments graph
         self.segments_graph_sanity_check()
-        check_model_version(model_version, self.mode, self.centerline_method)
+        model_version = check_model_version(model_version, self.mode, self.centerline_method)
             
         print("Predicting vessel types...")
         self.segments_graph_pred = perform_inference(self.segments_graph, self.mode, ensemble, model_version, split_segments)

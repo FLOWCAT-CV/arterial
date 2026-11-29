@@ -381,7 +381,7 @@ Classifies vessel segments using Graph Neural Networks.
 - `{mode}/segments_graph_pred.png` - Labeled visualization
 - `{mode}/skeleton_segments_array.npy` - Skeleton centerlines, with `--centerline_method skeleton`
 
-**Options:** `-lm` / `--labelling_model` (`default`, `resgat` or `legacy`; see the [module doc](vessel_labelling.md#model-versions))
+**Options:** `-lm` / `--labelling_model` (`point`, the default; `segment`, the ResGAT; or `legacy`; see the [module doc](vessel_labelling.md#model-versions))
 and `-cm` / `--centerline_method` (`vmtk` or `skeleton`; with `skeleton`, centerline extraction, landmark detection,
 feature extraction and access prediction are skipped).
 

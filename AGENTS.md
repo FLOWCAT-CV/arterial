@@ -60,7 +60,7 @@ by `ArterialProcessor.perform_analysis`:
 5. **Feature extraction** (extracranial only) → `local_graph.pickle`, `single_segments/`, `supersegments/`
 6. **Access prediction** (extracranial only) → `access_prediction/femoral_{left,right}/`
 
-Vessel labels have 22 classes with the default model and 14 with `resgat`/`legacy` (ids 0-13 shared). Feature extraction
+Vessel labels have 22 classes with the default model and 14 with `segment` (ResGAT)/`legacy` (ids 0-13 shared). Feature extraction
 and access prediction work on the 14 extracranial classes (`unified.classes.to_extracranial`); keep it that way unless
 ArterialGNet is retrained.
 

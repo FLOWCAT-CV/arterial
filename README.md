@@ -36,7 +36,7 @@ The framework processes a single CTA image and outputs a complete vascular analy
 
 ## Updates
 
-- **2026-11-28:** Vessel labelling uses a new default model, the unified labeller, which also labels the Circle of Willis (22 vessel types instead of 14), head-only scans, MRA segmentations and skeleton centerlines (`--centerline_method skeleton`). It labels every centerline point, so a segment that spans two vessels is split where its label changes. On the extracranial test set it matches the previous default (macro-F1 0.953 vs 0.950); on held-out TopCoW patients it reaches a segment F1 of 0.96 (CTA) and 0.95 (MRA). The previous labellers stay available with `model_version="resgat"` and `"legacy"` (`--labelling_model`). Weights v3. See the [report](docs/reports/vessel_labelling_unified.md).
+- **2026-11-28:** Vessel labelling uses a new default model, the unified labeller, which also labels the Circle of Willis (22 vessel types instead of 14), head-only scans, MRA segmentations and skeleton centerlines (`--centerline_method skeleton`). It labels every centerline point, so a segment that spans two vessels is split where its label changes. On the extracranial test set it matches the previous default (macro-F1 0.953 vs 0.950); on held-out TopCoW patients it reaches a segment F1 of 0.96 (CTA) and 0.95 (MRA). The default is `model_version="point"` (`--labelling_model point`); the previous labellers stay available with `"segment"` (the ResGAT) and `"legacy"`. Weights v3. See the [report](docs/reports/vessel_labelling_unified.md).
 - **2026-10-20:** Vessel labelling uses a new model, a ResGAT graph network, that makes 45% fewer errors on held-out test graphs (accuracy 0.965 vs 0.936, macro-F1 0.952 vs 0.918). The previous labeller is still available with `model_version="legacy"`. See the [report](docs/reports/vessel_labelling_resgat.md).
 - **2026-10-18:** Segmentation is 1.6× faster, with near-identical masks (median Dice 0.998). nnU-Net's resampling now runs on the GPU by default (`--resampling torch`). Without a CUDA GPU it falls back to the previous CPU resampling, which `--resampling scipy` also selects. Several cases can run in parallel on one GPU with `--workers`. See the [report](docs/reports/segmentation_speedup.md).
 
@@ -413,7 +413,7 @@ The vessel geometry export (`tutorials/scripts/export_vessel_geometry.py`) adds 
 | `-sce`, `--skip_centerline_extraction` | Skip centerline extraction                                               |
 | `-sb`, `--skip_branching`              | Skip branch model extraction                                             |
 | `-svl`, `--skip_vessel_labelling`      | Skip vessel labelling                                                    |
-| `-lm`, `--labelling_model`             | Vessel labelling model: `default` (unified, 22 types), `resgat` or `legacy` (14 extracranial types) |
+| `-lm`, `--labelling_model`             | Vessel labelling model: `point` (default, unified, 22 types), `segment` (ResGAT) or `legacy` (14 extracranial types) |
 | `-cm`, `--centerline_method`           | Centerlines for labelling: `vmtk` (default) or `skeleton` (from the segmentation; only segmentation and labelling run) |
 | `-sfe`, `--skip_feature_extraction`    | Skip feature extraction                                                  |
 | `-sap`, `--skip_access_prediction`     | Skip access prediction                                                   |

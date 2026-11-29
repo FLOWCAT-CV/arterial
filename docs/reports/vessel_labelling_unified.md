@@ -3,11 +3,11 @@
 **One model now labels every scan Arterial sees: head-and-neck and head-only, CTA and MRA, VMTK and skeleton
 centerlines, from the aortic arch to the Circle of Willis (22 vessel types instead of 14).** On the extracranial test
 set it makes 13% fewer errors than the previous default, the ResGAT (53 vs 61 mislabelled segments of 1,727;
-macro-F1 0.953 vs 0.950). The previous models stay available with `model_version="resgat"` and `model_version="legacy"`.
+macro-F1 0.953 vs 0.950). The previous models stay available with `model_version="segment"` (the ResGAT) and `model_version="legacy"`.
 
 ## What changed
 
-| | Weights v2 (ResGAT, `"resgat"`) | Weights v3 (unified, `"default"`) |
+| | Weights v2 (ResGAT, `"segment"`) | Weights v3 (unified, `"point"`) |
 |---|---|---|
 | Vessel types | 14 extracranial | 22: the 14 plus R/L PCA, R/L MCA, R/L Pcom, Acom and ACA |
 | Scans | Head-and-neck CTA | Head-and-neck and head-only; CTA and MRA segmentations |
@@ -152,7 +152,7 @@ extraction and access prediction, and the unit tests cover the new paths (splitt
   their own label in the dense graph. It
   counts intracranial classes as `other`, so supersegments, single segments and access prediction see the same 14 classes
   as before. ArterialGNet is unchanged.
-- **Same results with the old models:** with `model_version="resgat"` the labels and the access probabilities of the test
+- **Same results with the old models:** with `model_version="segment"` the labels and the access probabilities of the test
   case are identical to weights v2.
 - **On the test case with the default model:**
   - All extracranial labels below the skull base are unchanged, and so are the CCA features (length, tortuosity,
@@ -179,14 +179,14 @@ The new model is the default. The previous models stay available, for example to
 
 ```python
 labeller.predict_vessel_types()                          # unified labeller (default)
-labeller.predict_vessel_types(model_version="resgat")    # ResGAT, the default of weights v2
+labeller.predict_vessel_types(model_version="segment")   # ResGAT, the default of weights v2
 labeller.predict_vessel_types(model_version="legacy")    # original GATv2 labeller
 labeller.predict_vessel_types(split_segments=False)      # unified labels without splitting segments
 ```
 
 ```bash
 arterial -cd /path/to/case                                                      # default
-arterial -cd /path/to/case --labelling_model resgat                             # previous default
+arterial -cd /path/to/case --labelling_model segment                            # previous default (ResGAT)
 arterial -cd /path/to/case -m intracranial_vessels --centerline_method skeleton # Circle of Willis
 ```
 

@@ -50,12 +50,13 @@ Performance and the training data are described in the [report](../reports/vesse
 
 | `model_version` | Classes | Model | Use |
 |-----------------|---------|-------|-----|
-| `"default"` | 22, intra- and extracranial | Unified labeller (`DensePointTwoLevel`) | Default, both modes, VMTK or skeleton centerlines |
-| `"resgat"` | 14, extracranial | ResGAT ([report](../reports/vessel_labelling_resgat.md)) | Default until weights v3; extracranial mode, VMTK centerlines |
+| `"point"` | 22, intra- and extracranial | Unified labeller (`DensePointTwoLevel`): labels segments and centerline points | Default, both modes, VMTK or skeleton centerlines |
+| `"segment"` | 14, extracranial | ResGAT ([report](../reports/vessel_labelling_resgat.md)): labels segments | Default until weights v3; extracranial mode, VMTK centerlines |
 | `"legacy"` | 14, extracranial | Original GATv2 | Reproducing results before weights v2; extracranial mode, VMTK centerlines |
 
 On the 102-case extracranial test set the unified labeller matches the ResGAT (macro-F1 0.953 vs 0.950 over the 14 extracranial
 classes). The class ids 0-13 are the same in all versions. The command-line equivalent of `model_version` is `--labelling_model`.
+The earlier names `"default"` and `"resgat"` are still accepted for `"point"` and `"segment"`.
 
 ---
 
@@ -215,11 +216,11 @@ from arterial.vessel_labelling.vessel_labeller import VesselLabeller
 
 labeller = VesselLabeller(case_dir="/path/to/case")
 labeller.build_segments_graph(save=True)
-labeller.predict_vessel_types(model_version="resgat")   # ResGAT, the default until weights v3
+labeller.predict_vessel_types(model_version="segment")  # ResGAT, the default until weights v3
 labeller.predict_vessel_types(model_version="legacy")   # original GATv2 labeller
 ```
 
-From the command line: `arterial -cd /path/to/case --labelling_model resgat`.
+From the command line: `arterial -cd /path/to/case --labelling_model segment`.
 
 ### Intracranial Vessels and Skeleton Centerlines
 
@@ -422,7 +423,7 @@ the field of view starts. All other features are normalised with the statistics 
 |-----------|------|---------|-------------|
 | `ensemble` | bool | `True` | Use the 5-model ensemble (recommended) |
 | `save` | bool | `True` | Save predicted graph and visualization |
-| `model_version` | str | `"default"` | `"default"` (unified labeller), `"resgat"` or `"legacy"` (see [Model Versions](#model-versions)) |
+| `model_version` | str | `"point"` | `"point"` (unified labeller), `"segment"` (ResGAT) or `"legacy"` (see [Model Versions](#model-versions)) |
 | `split_segments` | bool | `True` | Default model: split segments where the point labels change |
 
 ---
@@ -483,12 +484,12 @@ and live under `<models directory>/vessel_labelling/`:
 
 ```
 <models directory>/vessel_labelling/
-├── unified_point/                 # Default model (unified labeller)
+├── unified_point/                 # Default model (model_version="point", unified labeller)
 │   ├── dataset.json               # 22 class names, "graph": "unified"
 │   ├── model_weights.pth          # Single model (ensemble=False): model 0 of the ensemble
 │   └── fold_{0..4}/
 │       └── model_weights.pth      # Five models for the ensemble (ensemble=True)
-├── extracranial_vessels_resgat/   # ResGAT (model_version="resgat"), same layout
+├── extracranial_vessels_resgat/   # ResGAT (model_version="segment"), same layout
 └── extracranial_vessels/          # Legacy model (model_version="legacy"), same layout
 ```
 

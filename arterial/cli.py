@@ -14,7 +14,7 @@ import argparse
 import math
 
 from arterial.run.processor import SUPPORTED_MODES, IncompleteAnalysisError, InsufficientMemoryError, process_cases, process_single_case
-from arterial.vessel_labelling.inference import MODEL_DIRS
+from arterial.vessel_labelling.inference import MODEL_DIRS, MODEL_ALIASES
 from arterial.vessel_labelling.vessel_labeller import CENTERLINE_METHODS
 
 
@@ -76,9 +76,10 @@ def build_parser():
         help="Accepted for backwards compatibility; surface model clipping is not part of the pipeline and this flag has no effect.")
     parser.add_argument("-svl", "--skip_vessel_labelling", action="store_true",
         help="Boolean argument to determine if vessel labelling should be skipped or not. Not required, default = False.")
-    parser.add_argument("-lm", "--labelling_model", type=str, required=False, default="default", choices=list(MODEL_DIRS),
-        help="Vessel labelling model: default (unified labeller, 22 intra- and extracranial vessel types), resgat (ResGAT, 14 extracranial "
-        "types, the default until v3) or legacy (original GATv2, 14 extracranial types). Not required, default = default.")
+    parser.add_argument("-lm", "--labelling_model", type=str, required=False, default="point", choices=[*MODEL_DIRS, *MODEL_ALIASES],
+        help="Vessel labelling model: point (unified labeller, labels segments and centerline points, 22 intra- and extracranial vessel types), "
+        "segment (ResGAT, labels segments, 14 extracranial types, the default until v3) or legacy (original GATv2, 14 extracranial types). "
+        "default and resgat are accepted for point and segment. Not required, default = point.")
     parser.add_argument("-cm", "--centerline_method", type=str, required=False, default="vmtk", choices=CENTERLINE_METHODS,
         help="Centerlines for vessel labelling: vmtk (centerline extraction stage) or skeleton (skeletonization of the segmentation; keeps "
         "loops such as the Circle of Willis). With skeleton, only segmentation and vessel labelling run, with the default labelling model. "
