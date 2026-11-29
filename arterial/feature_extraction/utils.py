@@ -13,6 +13,8 @@ from vtk.util.numpy_support import vtk_to_numpy
 
 from scipy.interpolate import interp1d, splprep, splev
 
+from arterial.vessel_labelling.unified.classes import to_extracranial
+
 
 def gen_color(cmap, n):
     """
@@ -40,7 +42,8 @@ def gen_color(cmap, n):
 
 def get_predicted_vessels_dict(segments_graph_pred):
     """
-    Builds cell_id to vessel type and vessel type name dictionaries.
+    Builds cell_id to vessel type and vessel type name dictionaries, in the 14 extracranial classes of
+    feature extraction and access prediction: intracranial classes of the unified labeller become "other".
     
     Parameters
     ----------
@@ -61,10 +64,36 @@ def get_predicted_vessels_dict(segments_graph_pred):
     predicted_vessel_types, predicted_vessel_type_names = {}, {}
     # Build dicts from graph edges and their cell_ids, vessel types and vessel type names
     for src, dst in segments_graph_pred.edges:
-        predicted_vessel_types[segments_graph_pred[src][dst]["cell_id"]] = segments_graph_pred[src][dst]["vessel_type"]
-        predicted_vessel_type_names[segments_graph_pred[src][dst]["cell_id"]] = segments_graph_pred[src][dst]["vessel_type_name"]
+        cell_id = segments_graph_pred[src][dst]["cell_id"]
+        predicted_vessel_types[cell_id], predicted_vessel_type_names[cell_id] = to_extracranial(segments_graph_pred[src][dst]["vessel_type_name"])
 
     return predicted_vessel_types, predicted_vessel_type_names
+
+def segments_array_from_graph(segments_graph_pred, centerline_segments_array):
+    """
+    Centerline segments array of a predicted segments graph: row cell_id holds the coordinates and radii of
+    the edge with that cell_id. Segments split by the unified labeller get rows after the input ones; rows
+    without an edge (input segments with a single point) keep the input row.
+
+    Parameters
+    ----------
+    segments_graph_pred : networkx.Graph
+        Predicted segments graph (vessel labelling).
+    centerline_segments_array : numpy.array
+        Centerline segments array the graph was built from.
+
+    Returns
+    -------
+    centerline_segments_array : numpy.array
+        Object array (cell_ids x 2), [:, 0] coordinates and [:, 1] radii.
+
+    """
+    edges = {int(e["cell_id"]): e for _src, _dst, e in segments_graph_pred.edges(data=True)}
+    out = np.empty((max(len(centerline_segments_array), max(edges, default=-1) + 1), 2), dtype=object)
+    out[:len(centerline_segments_array)] = centerline_segments_array
+    for cell_id, e in edges.items():
+        out[cell_id, 0], out[cell_id, 1] = e["coordinate_array"], e["radius_array"]
+    return out
 
 def get_hierarchical_order(local_graph, access="femoral", start_node=0):
     """

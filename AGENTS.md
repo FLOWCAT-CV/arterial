@@ -22,7 +22,7 @@ arterial/                    the package (this inner directory is what $arterial
 ├── segmentation/            VesselSegmenter (nnU-Net v2; TotalSegmentator model splits head/neck)
 ├── centerline_extraction/   CenterlineExtractor (VMTK); branch extraction runs in a subprocess
 ├── landmark_detection/      LandmarkDetector (3D U-Net, six bifurcation landmarks)
-├── vessel_labelling/        VesselLabeller (PyG GNN on the segments graph)
+├── vessel_labelling/        VesselLabeller (PyG GNNs on the segments graph; unified/ is the default 22-class labeller)
 ├── feature_extraction/      FeatureExtractor: local / segment / global features, mapping (supersegments),
 │                            vtk_centerline_geometry (per-vessel geometry, carotid bulb)
 ├── access_prediction/       AccessPredictor (ArterialGNet, 5-fold ensemble, attention maps)
@@ -54,9 +54,15 @@ by `ArterialProcessor.perform_analysis`:
 2. **Centerline extraction** → `segmentations/`, `centerlines/`, `branch_models/`, `branch_model.vtk`,
    `centerline_segments_array.npy`
 3. **Landmark detection** → `landmarks.json` (RAS mm), `landmarks_slicer.json`, `individual_centerlines/`
-4. **Vessel labelling** → `segments_graph.pickle`, `segments_graph_pred.pickle` (+ `.png`)
+4. **Vessel labelling** → `segments_graph.pickle`, `segments_graph_pred.pickle` (+ `.png`). The unified labeller may
+   split segments: new pieces get new `cell_id`s, and feature extraction takes the rows of the segments array from the
+   predicted graph (`feature_extraction.utils.segments_array_from_graph`)
 5. **Feature extraction** (extracranial only) → `local_graph.pickle`, `single_segments/`, `supersegments/`
 6. **Access prediction** (extracranial only) → `access_prediction/femoral_{left,right}/`
+
+Vessel labels have 22 classes with the default model and 14 with `segment` (ResGAT)/`legacy` (ids 0-13 shared). Feature extraction
+and access prediction work on the 14 extracranial classes (`unified.classes.to_extracranial`); keep it that way unless
+ArterialGNet is retrained.
 
 Run it with `arterial -cd /path/to/case` (input defaults to `cta.nii.gz` in the case directory). Modes are
 `extracranial_vessels` (default, full pipeline) and `intracranial_vessels`; see the README for skip flags.
@@ -80,7 +86,7 @@ but is not part of the pipeline). `--cl_dice_nnunet` flips `use_vanilla_nnunet`.
 ## Model weights
 
 - `bash download_models.sh` fetches Zenodo record `23488527` (DOI `10.5281/zenodo.23488527`; no account or
-  token). The archive is ~1.1 GB; the script checks the published SHA256 when available, verifies the 18
+  token). The archive is ~1.1 GB; the script checks the published SHA256 when available, verifies the 30
   checkpoints and required files, and persists `ARTERIAL_MODELS_DIR` in the shell startup file
   (`--no-persist` to avoid that).
 - `ARTERIAL_MODELS_DIR` takes precedence over `$arterial_dir/models`.

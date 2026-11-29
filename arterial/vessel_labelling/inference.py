@@ -12,22 +12,56 @@ from torch_geometric.nn.models import GAT
 from arterial import model_registry
 from arterial.vessel_labelling.utils import EVCDatasetInference, get_edge_transforms
 from arterial.vessel_labelling.models import ResGAT
+from arterial.vessel_labelling.unified.inference import predict_unified_vessel_types
 from arterial.io.load_and_save_operations import load_json
 
-# Weights directory (inside models/vessel_labelling) of each extracranial model version.
-# "legacy" is the original GATv2 (radius_only edges), kept for reproducibility.
-EXTRACRANIAL_MODEL_DIRS = {"default": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
+# Weights directory (inside models/vessel_labelling) of each model version. "point" (the default) is the
+# unified labeller (22 intra- and extracranial classes, segment and centerline-point outputs); "segment"
+# (the ResGAT, default until weights v3) and "legacy" (the original GATv2) are the 14-class extracranial
+# models, which label whole segments and are kept for reproducibility.
+MODEL_DIRS = {"point": "unified_point", "segment": "extracranial_vessels_resgat", "legacy": "extracranial_vessels"}
+# Earlier names, still accepted
+MODEL_ALIASES = {"default": "point", "resgat": "segment"}
 
-def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model_version="default"):
+def check_model_version(model_version, mode = "extracranial_vessels", centerline_method = "vmtk"):
+    """
+    Checks that a model version exists and can label the given mode and centerlines: the "segment" and
+    "legacy" models were trained on extracranial VMTK centerlines only.
+
+    Parameters
+    ----------
+    model_version : string
+        Model version, a key of MODEL_DIRS or MODEL_ALIASES.
+    mode : string, optional
+        "extracranial_vessels" or "intracranial_vessels". The default is "extracranial_vessels".
+    centerline_method : string, optional
+        "vmtk" or "skeleton". The default is "vmtk".
+
+    Returns
+    -------
+    model_version : string
+        The model version, with aliases replaced by their key of MODEL_DIRS.
+
+    """
+    model_version = MODEL_ALIASES.get(model_version, model_version)
+    if model_version not in MODEL_DIRS:
+        raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(MODEL_DIRS)}.")
+    if model_version != "point" and mode != "extracranial_vessels":
+        raise NotImplementedError(f"model_version '{model_version}' labels extracranial vessels only; intracranial labelling needs model_version='point'.")
+    if model_version != "point" and centerline_method != "vmtk":
+        raise ValueError(f"model_version '{model_version}' was trained on VMTK centerlines only; skeleton centerlines need model_version='point'.")
+    return model_version
+
+def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model_version="point", split_segments=True):
     """
     Performs inference of segments graph with a trained graph neural network. 
     
-    The implemented model is a node classification GATv2 network. Since in the original 
-    form of the graphs, vessels are encoded by edges, we first transform the graphs into "node 
-    form", where edges turn into nodes. Edges connect vessels that share bifurcations in the 
-    original graph.
+    The default model is the unified labeller (unified.inference.predict_unified_vessel_types), which
+    labels intra- and extracranial vessels and can split a segment where its label changes. The
+    "segment" (ResGAT) and "legacy" versions are node classification networks on the graph in "node form", where
+    segments turn into nodes connected when they share a bifurcation; they label extracranial vessels only.
 
-    Then inference is performed using one trained model or a 5-fold ensemble.
+    Inference is performed using one trained model or a 5-model ensemble.
 
     Parameters
     ----------
@@ -38,8 +72,11 @@ def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model
     ensemble : bool, optional
         Whether to use an ensemble of 5 models. The default is True.
     model_version : string, optional
-        Extracranial model version, a key of EXTRACRANIAL_MODEL_DIRS. "default" is the ResGAT
-        (topological edges, root-centred positions) and "legacy" the original GATv2. The default is "default".
+        Model version, a key of MODEL_DIRS: "point" (unified labeller), "segment" (ResGAT, topological
+        edges, root-centred positions) or "legacy" (the original GATv2). "default" and "resgat" are
+        accepted for "point" and "segment". The default is "point".
+    split_segments : bool, optional
+        Unified labeller only: split segments where the point labels change. The default is True.
 
     Returns
     -------
@@ -47,22 +84,17 @@ def perform_inference(graph, mode = "extracranial_vessels", ensemble=True, model
         Graph in edge form, where edges encode vessels and have predicted vessel types.
 
     """
-    if mode == "extracranial_vessels":
-        if model_version not in EXTRACRANIAL_MODEL_DIRS:
-            raise ValueError(f"Unknown model_version {model_version}. Choose one of {list(EXTRACRANIAL_MODEL_DIRS)}.")
-        model_dir = EXTRACRANIAL_MODEL_DIRS[model_version]
-        if not os.path.isdir(model_registry.model_path("vessel_labelling", model_dir)):
-            raise FileNotFoundError(f"Vessel labelling weights for model_version '{model_version}' not found in "
-                                    f"{model_registry.model_path('vessel_labelling', model_dir)}. Re-run download_models.sh.")
-        # Perform inference with the trained model
-        if ensemble:
-            predicted_graph = predict_extracranial_vessel_types_ensemble(graph, model_dir)
-        else:
-            predicted_graph = predict_extracranial_vessel_types(graph, model_dir)
-        return predicted_graph
-    
-    elif mode == "intracranial_vessels":
-        raise NotImplementedError("Intracranial vessel labelling is not implemented yet.")
+    model_version = check_model_version(model_version, mode)
+    model_dir = MODEL_DIRS[model_version]
+    if not os.path.isdir(model_registry.model_path("vessel_labelling", model_dir)):
+        raise FileNotFoundError(f"Vessel labelling weights for model_version '{model_version}' not found in "
+                                f"{model_registry.model_path('vessel_labelling', model_dir)}. Re-run download_models.sh.")
+    # Perform inference with the trained model
+    if model_version == "point":
+        return predict_unified_vessel_types(graph, model_dir, ensemble, split_segments)
+    if ensemble:
+        return predict_extracranial_vessel_types_ensemble(graph, model_dir)
+    return predict_extracranial_vessel_types(graph, model_dir)
 
 def load_vessel_labelling_model(checkpoint_path, device):
     """

@@ -49,6 +49,7 @@ class TestModelRegistry(unittest.TestCase):
         for parts in [("landmark_detection", "six_landmarks_2ch.pth"), ("access_prediction", "dataset.json"),
                       ("vessel_labelling", "extracranial_vessels", "model_weights.pth"),
                       ("vessel_labelling", "extracranial_vessels_resgat", "model_weights.pth"),
+                      ("vessel_labelling", "unified_point", "model_weights.pth"),
                       ("segmentation", "totalsegmentator_mandible", "LICENSE"),
                       ("segmentation", "totalsegmentator_mandible", "NOTICE")]:
             with self.subTest(path="/".join(parts)):

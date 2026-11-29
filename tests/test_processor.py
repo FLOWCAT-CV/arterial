@@ -321,6 +321,9 @@ class TestFullPipelineExample(ArterialTestCase):
         self.assertEqual(args.cta_nifti_path, os.path.join(self.case_dir, "cta.nii.gz"))
         processor = ArterialProcessor(args)
         self.assertEqual(processor.case_dir, self.case_dir)
+        self.assertEqual((processor.labelling_model, processor.vessel_labeller.centerline_method), ("point", "vmtk"))
+        params["labelling_model"] = "resgat"
+        self.assertEqual(ArterialProcessor(arterial_processing_full_pipeline.load_args_from_params_json(params)).labelling_model, "segment")
 
     def test_params_without_case_dir_is_rejected(self):
         with self.assertRaises(ValueError):

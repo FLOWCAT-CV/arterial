@@ -8,6 +8,37 @@ import nibabel as nib
 
 from vtk.util.numpy_support import vtk_to_numpy
 
+def compute_lpi_corner_coordinates(affine, image_shape):
+    """
+    Computes the world coordinates of the left-posterior-inferior corner voxel of an image. Centerline
+    coordinates are stored relative to it, so they do not depend on the translation of the image.
+
+    Parameters
+    ----------
+    affine : numpy.array
+        Affine transformation of the image (RAS, LAS or LPS orientation).
+    image_shape : tuple
+        Shape of the image.
+
+    Returns
+    -------
+    lpi_corner_coordinates : numpy.array
+        Corner coordinates (mm).
+
+    """
+    # Depending on the orientation of the image, we have to define the corner voxel coordinates
+    orientation = nib.aff2axcodes(affine)
+    if orientation == ('R', 'A', 'S'):
+        lpi_corner_voxel_coordinates = np.array([0, 0, 0])
+    elif orientation == ('L', 'A', 'S'):
+        lpi_corner_voxel_coordinates = np.array([image_shape[0] - 1, 0, 0])
+    elif orientation == ('L', 'P', 'S'):
+        lpi_corner_voxel_coordinates = np.array([image_shape[0] - 1, image_shape[1] - 1, 0])
+    else:
+        raise ValueError(f"Unsupported orientation {orientation}; expected RAS, LAS or LPS")
+    # Compute lpi corner coordinates in real world coordinates, with the same orientation as the image
+    return np.dot(affine, np.append(lpi_corner_voxel_coordinates, 1))[:3]
+
 def compute_centerline_segments_array(centerline_model_list, affine, image_shape, mode="extracranial_vessels", radius_array_name="MaximumInscribedSphereRadius"):
     """
     Loads a vtkPolyData object containing the centerline model and generates
@@ -39,19 +70,7 @@ def compute_centerline_segments_array(centerline_model_list, affine, image_shape
     """
     final_centerline_segments_array = np.ndarray([0, 2])
 
-    # Depending on the orientation of the image, we have to define the corner voxel coordinates and the flipping array
-    orientation = nib.aff2axcodes(affine)
-    if orientation == ('R', 'A', 'S'):
-        lpi_corner_voxel_coordinates = np.array([0, 0, 0])
-    elif orientation == ('L', 'A', 'S'):
-        lpi_corner_voxel_coordinates = np.array([image_shape[0] - 1, 0, 0])
-    elif orientation == ('L', 'P', 'S'):
-        lpi_corner_voxel_coordinates = np.array([image_shape[0] - 1, image_shape[1] - 1, 0])
-    else:
-        raise ValueError(f"Unsupported orientation {orientation}; expected RAS, LAS or LPS")
-
-    # Compute lpi corner coordinates in real world coordinates, with the same orientation as the image
-    lpi_corner_coordinates = np.dot(affine, np.append(lpi_corner_voxel_coordinates, 1))[:3]
+    lpi_corner_coordinates = compute_lpi_corner_coordinates(affine, image_shape)
           
     for centerline_model in centerline_model_list:
         # Define number of cells and points in the vtkPolyData

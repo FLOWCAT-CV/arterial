@@ -3,10 +3,14 @@
 
 import os
 
+import numpy as np
+
 from arterial.vessel_labelling.preprocessing.preprocessing import build_nx_graph_from_segments_array
-from arterial.vessel_labelling.inference import perform_inference
+from arterial.vessel_labelling.inference import perform_inference, check_model_version
 from arterial.vessel_labelling.utils import make_graph_plot
-from arterial.io.load_and_save_operations import load_pickle, save_pickle, load_numpy
+from arterial.io.load_and_save_operations import load_pickle, save_pickle, load_numpy, save_numpy, load_nifti
+
+CENTERLINE_METHODS = ["vmtk", "skeleton"]
 
 class VesselLabeller():
     """
@@ -16,7 +20,8 @@ class VesselLabeller():
     def __init__(self, 
                  case_dir, 
                  mode="extracranial_vessels", 
-                 centerline_segments_array_path=None
+                 centerline_segments_array_path=None,
+                 centerline_method="vmtk"
                  ):
         """
         Initializes object of the VesselLabeller class.
@@ -28,18 +33,26 @@ class VesselLabeller():
         mode : string, optional
             Mode of the vessel labeller. The default is "extracranial_vessels", it can also be "intracranial_vessels".
         centerline_segments_array_path : string or path-like object, optional
-            Path to centerline segments array. If None, it will be set to `{mode}_centerline_segments_array.npy`, and it
-            should be located in the case_dir. The default is None.
+            Path to centerline segments array. If None, it will be set to `{mode}/centerline_segments_array.npy`
+            (VMTK) or `{mode}/skeleton_segments_array.npy` (skeleton). The default is None.
+        centerline_method : string, optional
+            Centerlines the segments graph is built from: "vmtk" (centerline extraction stage) or "skeleton"
+            (skeletonization of `{mode}/segmentation.nii.gz`, which keeps loops such as the Circle of Willis and
+            needs no VMTK). Skeleton graphs are labelled by the unified model only. The default is "vmtk".
         
         """
         assert case_dir is not None, "case_dir should be provided as the directory where all results will be saved."
         assert mode in ["extracranial_vessels", "intracranial_vessels"], "mode should be either 'extracranial_vessels' or 'intracranial_vessels'."
+        assert centerline_method in CENTERLINE_METHODS, f"centerline_method should be one of {CENTERLINE_METHODS}."
 
         self.case_dir = case_dir
         self.mode = mode
+        self.centerline_method = centerline_method
 
+        self.segmentation_path = os.path.join(self.case_dir, self.mode, "segmentation.nii.gz")
         if centerline_segments_array_path is None:
-            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, "centerline_segments_array.npy")
+            name = "centerline_segments_array.npy" if centerline_method == "vmtk" else "skeleton_segments_array.npy"
+            self.centerline_segments_array_path = os.path.join(self.case_dir, self.mode, name)
         else:
             self.centerline_segments_array_path = centerline_segments_array_path
         self.centerline_segments_array = None
@@ -70,6 +83,10 @@ class VesselLabeller():
         vessel segments are represented by edges, and nodes correspond to bifurcations.
         We call these "segments" graphs. Also performs featurization at a segment level.
 
+        With centerline_method "skeleton", the centerline segments are first extracted from the
+        segmentation by skeletonization and saved as `{mode}/skeleton_segments_array.npy`, in the
+        coordinate frame of the VMTK centerlines.
+
         Parameters
         ----------
         save : bool, optional
@@ -80,7 +97,10 @@ class VesselLabeller():
 
         """        
         if save: os.makedirs(os.path.join(self.case_dir, self.mode), exist_ok=True)
-        self._load_centerline_segments_array()
+        if self.centerline_method == "skeleton":
+            self.extract_skeleton_segments_array(save=save)
+        else:
+            self._load_centerline_segments_array()
         # Build segments graph from centerline segments array
         print("Building segments graph...")
         self.segments_graph = build_nx_graph_from_segments_array(self.centerline_segments_array)
@@ -91,20 +111,51 @@ class VesselLabeller():
             print(f"Saving segments graph plot to {self.segments_graph_plot_path}")
             make_graph_plot(self.segments_graph, label="cell_id", output_path=self.segments_graph_plot_path)
 
-    def predict_vessel_types(self, ensemble=True, save=True, model_version="default"):
+    def extract_skeleton_segments_array(self, save=True):
         """
-        This method calls perform_inference to perform inference using a trained GATv2 model
-        model over the simple graph generated in preprocessing. Inference with an ensemble of models
-        is also possible.
+        Extracts centerline segments from `{mode}/segmentation.nii.gz` by skeletonization
+        (unified.skeleton.skeleton_segments_array), relative to the LPI corner of the image as the
+        VMTK centerlines, and saves them as `{mode}/skeleton_segments_array.npy`.
 
-        Parmeters
-        ---------
+        Parameters
+        ----------
+        save : bool, optional
+            Whether to save the array. The default is True.
+
+        Returns
+        -------
+
+        """
+        from arterial.vessel_labelling.unified.skeleton import skeleton_segments_array
+        from arterial.centerline_extraction.postprocessing.postprocessing import compute_lpi_corner_coordinates
+        if not os.path.isfile(self.segmentation_path):
+            raise FileNotFoundError(f"Segmentation not found in {self.segmentation_path}")
+        print("Extracting skeleton centerlines...")
+        segmentation = load_nifti(self.segmentation_path)
+        mask = np.asanyarray(segmentation.dataobj) > 0
+        corner = compute_lpi_corner_coordinates(segmentation.affine, mask.shape)
+        self.centerline_segments_array = skeleton_segments_array(mask, segmentation.affine, origin=corner)
+        if save:
+            print(f"Saving skeleton segments array to {self.centerline_segments_array_path}")
+            save_numpy(self.centerline_segments_array, self.centerline_segments_array_path)
+
+    def predict_vessel_types(self, ensemble=True, save=True, model_version="point", split_segments=True):
+        """
+        This method calls perform_inference to label the segments graph generated in preprocessing,
+        with one trained model or an ensemble of models.
+
+        Parameters
+        ----------
         ensemble : bool, optional
             Whether to use an ensemble of models. The default is True.
         save : bool, optional  
             Whether to save the predicted graph. The default is True.
         model_version : string, optional
-            Extracranial model version: "default" (ResGAT) or "legacy" (original GATv2). The default is "default".
+            Model version: "point" (unified labeller, 22 intra- and extracranial classes, labels segments and
+            centerline points), "segment" (ResGAT, 14 extracranial classes, the default until v3) or "legacy"
+            (original GATv2). "default" and "resgat" are accepted for "point" and "segment". The default is "point".
+        split_segments : bool, optional
+            Unified labeller only: split segments where the label of their points changes. The default is True.
 
         Returns
         -------
@@ -118,9 +169,10 @@ class VesselLabeller():
 
         # Perform sanity check on the segments graph
         self.segments_graph_sanity_check()
+        model_version = check_model_version(model_version, self.mode, self.centerline_method)
             
         print("Predicting vessel types...")
-        self.segments_graph_pred = perform_inference(self.segments_graph, self.mode, ensemble, model_version)
+        self.segments_graph_pred = perform_inference(self.segments_graph, self.mode, ensemble, model_version, split_segments)
 
         if save:
             print(f"Saving predicted segments graph to {self.segments_graph_pred_path}")

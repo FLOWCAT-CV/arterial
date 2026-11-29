@@ -60,7 +60,7 @@ Local features are computed at each node of the centerline graph, separately for
 | `direction azimuth` | Azimuthal angle of direction | radians |
 | `blanking` | Bifurcation blanking indicator | boolean |
 | `HU intensity` | CTA Hounsfield Unit at node | HU |
-| `vessel_type` | Predicted vessel label | categorical |
+| `vessel_type` | Predicted vessel label (14 extracranial classes; intracranial classes of the unified labeller count as `other`) | categorical |
 
 **Cumulative features** are also computed along the catheter path:
 - `cumulative segment length`: Total path length from access point
@@ -345,7 +345,7 @@ print(f"Bovine arch: {local_graph.graph['bovine_arch']}")
 | `mode` | str | `"extracranial_vessels"` | `"extracranial_vessels"` or `"intracranial_vessels"` |
 | `sampling_distance_mm` | float | `2` | Distance between resampled nodes |
 | `cta_nifti_path` | str | `None` | Path to CTA NIfTI file |
-| `centerline_segments_array_path` | str | `None` | Path to centerline array |
+| `centerline_segments_array_path` | str | `None` | Path to centerline array (`{mode}/centerline_segments_array.npy` if `None`). Segments split by vessel labelling take their rows from the predicted graph |
 | `branch_model_path` | str | `None` | Path to branch model VTK |
 | `segments_graph_pred_path` | str | `None` | Path to predicted graph |
 
